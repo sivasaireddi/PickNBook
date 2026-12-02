@@ -39,6 +39,26 @@ export const ContactCard = React.memo(({ contact, errors, onUpdateContact }) => 
         error={errors["mobile"]}
         keyboardType="phone-pad"
       />
+
+      <InputField
+        label="ADDRESS LINE 1"
+        value={contact.addressLine1}
+        onChangeText={(val) => onUpdateContact("addressLine1", val)}
+        placeholder="Address line 1"
+        iconName="location-outline"
+        error={errors["addressLine1"]}
+        autoCapitalize="words"
+      />
+
+      <InputField
+        label="CITY"
+        value={contact.city}
+        onChangeText={(val) => onUpdateContact("city", val)}
+        placeholder="City"
+        iconName="business-outline"
+        error={errors["city"]}
+        autoCapitalize="words"
+      />
     </View>
   );
 });

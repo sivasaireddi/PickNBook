@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback, useRef } from "react";
+import React, { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import {
   FlatList,
   ScrollView,
@@ -21,7 +21,7 @@ import SortSheet from "./components/SortSheet";
 import FilterSheet from "./components/FilterSheet";
 
 
-import { getFlightFareQuote, searchFlights } from "./services/flightBookingService";
+import { consumeFlightSearchRequest, getFlightFareQuote, searchFlights, startFlightSearchRequest } from "./services/flightBookingService";
 import { writeFlightBookingFlowState } from "./services/flightBookingFlowStore";
 import { normalizeFlightObject, serializeSearchParamsForNavigation } from "./utils/flightNormalizeUtils";
 import { allSelectionsShareTraceId, compactFlightForFlow, extractAuthoritativeFare, isValidAuthoritativeFare, safeFlightLog, selectedFlightIdentity } from "./utils/flightFlowUtils";
@@ -64,13 +64,59 @@ function withAuthoritativeFare(selectedFare, fare) {
   };
 }
 
+function FlightResultSkeleton() {
+  return (
+    <View style={styles.skeletonCard}>
+      <View style={styles.skeletonTopRow}><View style={styles.skeletonCircle} /><View style={styles.skeletonLineWide} /><View style={styles.skeletonPrice} /></View>
+      <View style={styles.skeletonRouteRow}><View style={styles.skeletonLineShort} /><View style={styles.skeletonRouteLine} /><View style={styles.skeletonLineShort} /></View>
+      <View style={styles.skeletonFooter} />
+    </View>
+  );
+}
+
 export default function FlightListingScreen({ route, navigation }) {
   const routeParams = route?.params || {};
-  const rawFlights = useMemo(() => {
-    return routeParams.flights || routeParams.rawResults || [];
-  }, [routeParams]);
-
   const searchParams = routeParams.searchParams || {};
+  const hadInitialResults = routeParams.flights !== undefined || routeParams.rawResults !== undefined;
+  const [rawFlights, setRawFlights] = useState(() => routeParams.flights || routeParams.rawResults || []);
+  const [activeSearchRequestId, setActiveSearchRequestId] = useState(hadInitialResults ? "" : (routeParams.searchRequestId || ""));
+  const [searchLoading, setSearchLoading] = useState(!hadInitialResults);
+  const [searchError, setSearchError] = useState(null);
+  const searchLoadSequenceRef = useRef(0);
+
+  const loadSearchResults = useCallback(async (requestId) => {
+    const sequence = ++searchLoadSequenceRef.current;
+    setSearchLoading(true);
+    setSearchError(null);
+    try {
+      const response = await consumeFlightSearchRequest(requestId, searchParams);
+      if (searchLoadSequenceRef.current !== sequence) return;
+      setRawFlights(response);
+      navigation.setParams({ flights: response, rawResults: response });
+    } catch (error) {
+      if (searchLoadSequenceRef.current !== sequence) return;
+      setSearchError(error?.message || "Unable to load flights. Please try again.");
+    } finally {
+      if (searchLoadSequenceRef.current === sequence) setSearchLoading(false);
+    }
+  }, [navigation, searchParams]);
+
+  useEffect(() => {
+    if (!activeSearchRequestId) {
+      if (hadInitialResults) {
+        setSearchLoading(false);
+        return;
+      }
+      setActiveSearchRequestId(startFlightSearchRequest(searchParams));
+      return;
+    }
+    loadSearchResults(activeSearchRequestId);
+  }, [activeSearchRequestId]);
+
+  const handleRetrySearch = useCallback(() => {
+    if (searchLoading) return;
+    setActiveSearchRequestId(startFlightSearchRequest(searchParams));
+  }, [searchLoading, searchParams]);
   const formatCityCode = (val, fallback) => {
     if (!val) return fallback;
     if (typeof val === "string") return val;
@@ -231,6 +277,7 @@ export default function FlightListingScreen({ route, navigation }) {
       });
       retryFareActionRef.current = null;
       setFareError(null);
+      setRawFlights(refreshedFlights);
       navigation.setParams({ flights: refreshedFlights, rawResults: refreshedFlights });
     } catch (error) {
       retryFareActionRef.current = handleRefreshResults;
@@ -687,6 +734,29 @@ export default function FlightListingScreen({ route, navigation }) {
     }
   };
 
+  const resultKeyExtractor = useCallback((item, index) => String(
+    item?.id ?? item?.ResultIndex ?? item?.resultIndex ?? `flight-${index}`
+  ), []);
+
+  const renderFlightItem = useCallback(({ item }) => {
+    const isSelected = (isMultiCity && !isUnifiedMultiCity)
+      ? selectedLegFlights[activeLegIndex]?.id === item.id
+      : (isRoundTrip && !isUnifiedRoundTrip)
+      ? (activeTab === "outbound" && selectedOutboundFlight?.id === item.id) ||
+        (activeTab === "return" && selectedReturnFlight?.id === item.id)
+      : false;
+
+    return (
+      <View style={isSelected ? styles.selectedCardWrapper : null}>
+        <CompactFlightCard
+          flight={item}
+          onSelect={handleSelectFlight}
+          onViewDetails={(flight) => navigation.navigate("FlightDetailsScreen", { flight, onSelect: handleSelectFlight })}
+        />
+      </View>
+    );
+  }, [activeLegIndex, activeTab, handleSelectFlight, isMultiCity, isRoundTrip, navigation, selectedLegFlights, selectedOutboundFlight, selectedReturnFlight]);
+
 
   return (
     <SafeAreaView style={styles.container} edges={["top", "left", "right"]}>
@@ -781,6 +851,16 @@ export default function FlightListingScreen({ route, navigation }) {
         onOpenFilterSheet={() => setFilterSheetVisible(true)}
       />
 
+      {searchError && (
+        <View style={styles.searchErrorBanner} accessibilityRole="alert">
+          <Ionicons name="cloud-offline-outline" size={20} color="#B91C1C" />
+          <Text style={styles.fareErrorText}>{searchError}</Text>
+          <TouchableOpacity disabled={searchLoading} onPress={handleRetrySearch} style={styles.fareErrorAction}>
+            <Text style={styles.fareErrorActionText}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
       {/* Loading Overlay */}
       {loading && (
         <View style={styles.loadingOverlay}>
@@ -813,30 +893,21 @@ export default function FlightListingScreen({ route, navigation }) {
 
       {/* Results List / Empty State */}
       <FlatList
-        data={filteredResults}
-        keyExtractor={(item) => item.id}
-        renderItem={({ item }) => {
-          const isSelected = (isMultiCity && !isUnifiedMultiCity)
-            ? selectedLegFlights[activeLegIndex]?.id === item.id
-            : (isRoundTrip && !isUnifiedRoundTrip)
-            ? (activeTab === "outbound" && selectedOutboundFlight?.id === item.id) ||
-              (activeTab === "return" && selectedReturnFlight?.id === item.id)
-            : false;
-
-          return (
-            <View style={isSelected ? styles.selectedCardWrapper : null}>
-              <CompactFlightCard 
-                flight={item} 
-                onSelect={handleSelectFlight} 
-                onViewDetails={(f) => navigation.navigate("FlightDetailsScreen", { flight: f, onSelect: handleSelectFlight })}
-              />
-            </View>
-          );
-        }}
+        data={searchLoading ? [] : filteredResults}
+        keyExtractor={resultKeyExtractor}
+        renderItem={renderFlightItem}
         contentContainerStyle={[styles.listContent, ((isRoundTrip && !isUnifiedRoundTrip) || (isMultiCity && !isUnifiedMultiCity)) && { paddingBottom: 90 }]}
         showsVerticalScrollIndicator={false}
+        initialNumToRender={6}
+        maxToRenderPerBatch={8}
+        windowSize={7}
+        updateCellsBatchingPeriod={40}
         ListEmptyComponent={
-          !loading ? (
+          searchLoading ? (
+            <View style={styles.skeletonList}>
+              {[0, 1, 2, 3].map((item) => <FlightResultSkeleton key={`skeleton-${item}`} />)}
+            </View>
+          ) : !loading && !searchError ? (
             <View style={styles.emptyContainer}>
               <View style={styles.emptyIconBg}>
                 <Ionicons name="airplane-outline" size={36} color={PRIMARY_RED} />
@@ -939,6 +1010,29 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     color: PRIMARY_RED,
   },
+  searchErrorBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginHorizontal: 12,
+    marginTop: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#FECACA",
+    backgroundColor: "#FEF2F2",
+  },
+  skeletonList: { paddingTop: 4 },
+  skeletonCard: { marginHorizontal: 12, marginVertical: 7, padding: 16, borderRadius: 18, borderWidth: 1, borderColor: "#E5E7EB", backgroundColor: "#FFFFFF" },
+  skeletonTopRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  skeletonCircle: { width: 38, height: 38, borderRadius: 19, backgroundColor: "#ECEFF3" },
+  skeletonLineWide: { flex: 1, height: 14, borderRadius: 7, backgroundColor: "#ECEFF3" },
+  skeletonPrice: { width: 74, height: 18, borderRadius: 9, backgroundColor: "#E5E8ED" },
+  skeletonRouteRow: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 22 },
+  skeletonLineShort: { width: 48, height: 14, borderRadius: 7, backgroundColor: "#ECEFF3" },
+  skeletonRouteLine: { flex: 1, height: 3, borderRadius: 2, backgroundColor: "#E5E8ED" },
+  skeletonFooter: { width: "58%", height: 12, borderRadius: 6, backgroundColor: "#F0F2F5", marginTop: 18 },
   fareErrorBanner: {
     flexDirection: "row",
     alignItems: "center",

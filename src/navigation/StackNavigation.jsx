@@ -18,6 +18,7 @@ import HotelOfferDetailsScreen from "../screens/dashboard/bottomTabScreens/Hotel
 import HotelBookingConfirmationScreen from "../screens/dashboard/bottomTabScreens/HotelBookingConfirmationScreen";
 import BordingNDroppingPoints from "../screens/dashboard/bottomTabScreens/BordingNDroppingPoints";
 import FlightListingScreen from "../screens/dashboard/bottomTabScreens/flights/FlightListingScreen";
+import FlightAirportSearchScreen from "../screens/FlightAirportSearchScreen";
 import FlightPassengerDetailsScreen from "../screens/dashboard/bottomTabScreens/flights/FlightPassengerDetailsScreen";
 import FlightSeatSelectionScreen from "../screens/dashboard/bottomTabScreens/flights/FlightSeatSelectionScreen";
 import FlightCheckoutScreen from "../screens/dashboard/bottomTabScreens/flights/FlightCheckoutScreen";
@@ -105,6 +106,7 @@ const StackNavigation = () => {
       />
       <Stack.Screen name="BusSeats" component={BusSeats} />
       <Stack.Screen name="FlightListingScreen" component={FlightListingScreen} />
+      <Stack.Screen name="FlightAirportSearchScreen" component={FlightAirportSearchScreen} />
       <Stack.Screen name="FlightPassengerDetailsScreen" component={FlightPassengerDetailsScreen} />
       <Stack.Screen name="FlightSeatSelectionScreen" component={FlightSeatSelectionScreen} />
       <Stack.Screen name="FlightCheckoutScreen" component={FlightCheckoutScreen} />

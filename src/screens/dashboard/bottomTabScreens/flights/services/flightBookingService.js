@@ -20,6 +20,49 @@ import {
   getFlightBookingDetails as baseGetFlightBookingDetails,
 } from "../../../../../services/FlightService";
 
+const activeSearchRequests = new Map();
+let searchRequestSequence = 0;
+const SEARCH_REQUEST_TTL_MS = 60000;
+
+const nextSearchRequestId = () => {
+  searchRequestSequence += 1;
+  return `flight-search-${Date.now()}-${searchRequestSequence}`;
+};
+
+export function startFlightSearchRequest(params, requestedId) {
+  const requestId = String(requestedId || nextSearchRequestId());
+  if (activeSearchRequests.has(requestId)) return requestId;
+
+  const entry = { requestId, params, cleanupTimer: null, promise: null };
+  entry.promise = Promise.resolve().then(() => baseSearchFlights(params));
+  activeSearchRequests.set(requestId, entry);
+  entry.promise.then(
+    () => {
+      entry.cleanupTimer = setTimeout(() => {
+        if (activeSearchRequests.get(requestId) === entry) activeSearchRequests.delete(requestId);
+      }, SEARCH_REQUEST_TTL_MS);
+    },
+    () => {
+      entry.cleanupTimer = setTimeout(() => {
+        if (activeSearchRequests.get(requestId) === entry) activeSearchRequests.delete(requestId);
+      }, SEARCH_REQUEST_TTL_MS);
+    }
+  );
+  return requestId;
+}
+
+export async function consumeFlightSearchRequest(requestId, params) {
+  const id = String(requestId || nextSearchRequestId());
+  if (!activeSearchRequests.has(id)) startFlightSearchRequest(params, id);
+  const entry = activeSearchRequests.get(id);
+  if (entry?.cleanupTimer) clearTimeout(entry.cleanupTimer);
+  try {
+    return await entry.promise;
+  } finally {
+    if (activeSearchRequests.get(id) === entry) activeSearchRequests.delete(id);
+  }
+}
+
 export async function searchFlights(params) {
   return await baseSearchFlights(params);
 }

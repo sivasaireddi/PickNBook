@@ -16,14 +16,11 @@ import DateTimePicker from "@react-native-community/datetimepicker";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useFlightSearch } from "../hooks/useFlightSearch";
-import { searchFlights } from "./dashboard/bottomTabScreens/flights/services/flightBookingService";
+import { startFlightSearchRequest } from "./dashboard/bottomTabScreens/flights/services/flightBookingService";
 import { clearFlightBookingFlowState } from "./dashboard/bottomTabScreens/flights/services/flightBookingFlowStore";
 
-import MultiCityCard from "../components/MultiCityCard";
 import TravellerBottomSheet from "../bottomSheets/TravellerBottomSheet";
 import CabinBottomSheet from "../bottomSheets/CabinBottomSheet";
-import AirportSearchModal from "../components/AirportSearchModal";
-import OffersCarousel from "../components/OffersCarousel";
 import { TravelPrimaryButton, TravelSearchHero } from "../components/travelSearch/TravelSearchChrome";
 
 import { theme } from "../theme/tokens";
@@ -80,11 +77,7 @@ export default function FlightSearchScreen({ navigation, route }) {
   const cardOpacity   = useRef(new Animated.Value(0)).current;
   const cardScale     = useRef(new Animated.Value(0.98)).current;
 
-  // Modal & Sheet states
-  const [showOriginModal, setShowOriginModal]           = useState(false);
-  const [showDestinationModal, setShowDestinationModal] = useState(false);
-  const [activeSegmentIndex, setActiveSegmentIndex]     = useState(null);
-  const [activeSegmentTarget, setActiveSegmentTarget]   = useState("origin");
+  // Sheet states
   const [showTravellerSheet, setShowTravellerSheet]     = useState(false);
   const [showCabinSheet, setShowCabinSheet]             = useState(false);
 
@@ -95,6 +88,8 @@ export default function FlightSearchScreen({ navigation, route }) {
 
   const [searching, setSearching] = useState(false);
   const restoredSearchRef = useRef(false);
+  const handledAirportSelectionRef = useRef(null);
+  const searchLaunchRef = useRef(false);
 
   useEffect(() => {
     const saved = route?.params?.restoreSearchParams;
@@ -118,12 +113,33 @@ export default function FlightSearchScreen({ navigation, route }) {
   }, [route?.params?.restoreSearchParams, setOrigin, setDestination, setDepartureDate, setReturnDate, setTripType, setCabinClass, updateTravellers, setMultiCitySegments]);
 
   useEffect(() => {
+    const selectedAirport = route?.params?.flightAirportSelection;
+    const requestId = route?.params?.flightAirportSelectionRequestId;
+    if (!selectedAirport || !requestId || handledAirportSelectionRef.current === requestId) return;
+    handledAirportSelectionRef.current = requestId;
+    const target = route?.params?.flightAirportSelectionTarget;
+    const segmentIndex = route?.params?.flightAirportSelectionSegmentIndex;
+    if (Number.isInteger(segmentIndex) && segmentIndex >= 0) {
+      updateMultiCitySegment(segmentIndex, target, selectedAirport);
+    } else if (target === "destination") {
+      setDestination(selectedAirport);
+    } else {
+      setOrigin(selectedAirport);
+    }
+  }, [route?.params?.flightAirportSelection, route?.params?.flightAirportSelectionRequestId, route?.params?.flightAirportSelectionTarget, route?.params?.flightAirportSelectionSegmentIndex, setDestination, setOrigin, updateMultiCitySegment]);
+
+  useEffect(() => {
     Animated.parallel([
       Animated.timing(cardOpacity,    { toValue: 1, duration: 500, useNativeDriver: true }),
       Animated.spring(cardTranslateY, { toValue: 0, friction: 7, tension: 40, useNativeDriver: true }),
       Animated.spring(cardScale,      { toValue: 1, friction: 7, tension: 40, useNativeDriver: true }),
     ]).start();
   }, []);
+
+  useEffect(() => navigation.addListener("focus", () => {
+    searchLaunchRef.current = false;
+    setSearching(false);
+  }), [navigation]);
 
   const showToast = (msg) => {
     if (Platform.OS === "android") ToastAndroid.show(msg, ToastAndroid.SHORT);
@@ -135,6 +151,36 @@ export default function FlightSearchScreen({ navigation, route }) {
     const dt = d instanceof Date ? d : new Date(d);
     return dt.toLocaleDateString("en-IN", { weekday: "short", month: "short", day: "numeric" });
   };
+
+  const formatYear = (d) => {
+    if (!d) return "";
+    const dt = d instanceof Date ? d : new Date(d);
+    return String(dt.getFullYear());
+  };
+
+  const serializeSearchDraft = useCallback(() => ({
+    origin,
+    destination,
+    departureDate: departureDate instanceof Date ? departureDate.toISOString() : departureDate,
+    returnDate: returnDate instanceof Date ? returnDate.toISOString() : returnDate,
+    tripType,
+    travellers,
+    cabinClass,
+    multiCitySegments: multiCitySegments.map((segment) => ({
+      ...segment,
+      date: segment.date instanceof Date ? segment.date.toISOString() : segment.date,
+      departureDate: segment.departureDate instanceof Date ? segment.departureDate.toISOString() : segment.departureDate,
+    })),
+  }), [origin, destination, departureDate, returnDate, tripType, travellers, cabinClass, multiCitySegments]);
+
+  const openAirportSearch = useCallback((target, segmentIndex = null) => {
+    navigation.navigate("FlightAirportSearchScreen", {
+      target,
+      segmentIndex,
+      selectionRequestId: `airport-${Date.now()}-${segmentIndex ?? "main"}-${target}`,
+      searchDraft: serializeSearchDraft(),
+    });
+  }, [navigation, serializeSearchDraft]);
 
   const handleDateChange = (event, selectedDate) => {
     if (Platform.OS === "android") setShowDatePicker(false);
@@ -157,10 +203,11 @@ export default function FlightSearchScreen({ navigation, route }) {
   }, [tripType, setTripType]);
   const handleOpenMultiCityDate = (i) => { setDatePickerMode("multicity"); setDatePickerSegIndex(i); setShowDatePicker(true); };
 
-  // Search submission — fully preserved, zero changes
-  const handleSearchFlights = async () => {
+  const handleSearchFlights = () => {
+    if (searchLaunchRef.current) return;
     const { isValid, message } = validate();
     if (!isValid) { showToast(message || "Please check your search parameters."); return; }
+    searchLaunchRef.current = true;
     setSearching(true);
     try {
       const depDateString = departureDate ? (departureDate instanceof Date ? departureDate.toISOString().slice(0, 10) : String(departureDate)) : "";
@@ -187,18 +234,17 @@ export default function FlightSearchScreen({ navigation, route }) {
         travellers, travelClass: cabinClass, cabinClass,
         ...(isMultiCity ? { segments: formattedSegments } : {}),
       };
-      await clearFlightBookingFlowState();
-      const fetchedFlights = await searchFlights(searchParams);
-      const searchTraceId  = fetchedFlights?.[0]?.traceId || fetchedFlights?.[0]?.TraceId || fetchedFlights?.traceId;
+      void clearFlightBookingFlowState();
       const serializableParams = {
-        ...searchParams, date: depDateString, departureDate: depDateString, returnDate: retDateString, traceId: searchTraceId,
+        ...searchParams, date: depDateString, departureDate: depDateString, returnDate: retDateString,
         multiCitySegments: isMultiCity ? multiCitySegments.map((s) => ({
           ...s,
           date:          s.date instanceof Date ? s.date.toISOString().slice(0, 10) : String(s.date || depDateString),
           departureDate: s.date instanceof Date ? s.date.toISOString().slice(0, 10) : String(s.date || depDateString),
         })) : [],
       };
-      const navPayload = { searchParams: serializableParams, flights: fetchedFlights, traceId: searchTraceId, ...serializableParams };
+      const searchRequestId = startFlightSearchRequest(searchParams);
+      const navPayload = { searchParams: serializableParams, searchRequestId, ...serializableParams };
       if (navigation && typeof navigation.navigate === "function") navigation.navigate("FlightListingScreen", navPayload);
     } catch (err) {
       let msg = "Failed to process search.";
@@ -207,7 +253,9 @@ export default function FlightSearchScreen({ navigation, route }) {
       else if (err?.message) msg = err.message;
       if (Platform.OS === "android") ToastAndroid.show(msg, ToastAndroid.LONG);
       else Alert.alert("Search Failed", msg);
-    } finally { setSearching(false); }
+      searchLaunchRef.current = false;
+      setSearching(false);
+    }
   };
 
   const totalTravellers = travellers.adults + travellers.children + travellers.infants;
@@ -235,8 +283,6 @@ export default function FlightSearchScreen({ navigation, route }) {
         {/* Search card with a modest overlap below the hero */}
         <View style={styles.cardContainer}>
           <Animated.View style={[styles.card, { opacity: cardOpacity, transform: [{ translateY: cardTranslateY }, { scale: cardScale }] }]}>
-            <Text style={styles.formHeading}>Search flights</Text>
-
             {/* Trip Type segmented control */}
             <View style={styles.segmentedRow}>
               {TRIPS.map((trip) => {
@@ -250,85 +296,97 @@ export default function FlightSearchScreen({ navigation, route }) {
             </View>
 
             {tripType === "multicity" ? (
-              <MultiCityCard
-                segments={multiCitySegments}
-                onPressSegmentOrigin={(idx) => { setActiveSegmentIndex(idx); setActiveSegmentTarget("origin");      setShowOriginModal(true); }}
-                onPressSegmentDestination={(idx) => { setActiveSegmentIndex(idx); setActiveSegmentTarget("destination"); setShowDestinationModal(true); }}
-                onPressSegmentDate={(idx) => handleOpenMultiCityDate(idx)}
-                onAddSegment={addMultiCitySegment}
-                onRemoveSegment={(idx) => removeMultiCitySegment(idx)}
-                travellers={travellers} cabinClass={cabinClass}
-                onPressTravellers={() => setShowTravellerSheet(true)}
-                onPressCabin={() => setShowCabinSheet(true)}
-                onSearch={handleSearchFlights} searching={searching}
-              />
+              <>
+                {multiCitySegments.map((segment, index) => (
+                  <View key={`flight-segment-${index}`} style={styles.multiSegmentCard}>
+                    <View style={styles.multiHeader}>
+                      <Text style={styles.multiFlightLabel}>{`FLIGHT ${index + 1}`}</Text>
+                      {multiCitySegments.length > 2 ? (
+                        <TouchableOpacity onPress={() => removeMultiCitySegment(index)} hitSlop={10} accessibilityLabel={`Remove flight ${index + 1}`}>
+                          <Ionicons name="close-circle-outline" size={scale(18)} color={theme.colors.redDeep} />
+                        </TouchableOpacity>
+                      ) : null}
+                    </View>
+                    <View style={styles.multiRouteRow}>
+                      <AnimatedPressable wrapperStyle={styles.multiAirportHalf} style={styles.multiAirport} activeScale={0.97} onPress={() => openAirportSearch("origin", index)}>
+                        <Text style={styles.multiFieldLabel}>From</Text>
+                        <Text style={[styles.multiCityName, !segment.origin && styles.emptyField]} numberOfLines={1}>{getAirportCity(segment.origin, "Select city")}</Text>
+                        {segment.origin?.airportCode ? <Text style={styles.multiAirportCode}>{segment.origin.airportCode}</Text> : null}
+                      </AnimatedPressable>
+                      <Ionicons name="arrow-forward" size={scale(18)} color="#6B6670" />
+                      <AnimatedPressable wrapperStyle={styles.multiAirportHalf} style={[styles.multiAirport, styles.multiAirportRight]} activeScale={0.97} onPress={() => openAirportSearch("destination", index)}>
+                        <Text style={[styles.multiFieldLabel, styles.alignRight]}>To</Text>
+                        <Text style={[styles.multiCityName, styles.alignRight, !segment.destination && styles.emptyField]} numberOfLines={1}>{getAirportCity(segment.destination, "Select city")}</Text>
+                        {segment.destination?.airportCode ? <Text style={[styles.multiAirportCode, styles.alignRight]}>{segment.destination.airportCode}</Text> : null}
+                      </AnimatedPressable>
+                    </View>
+                    <AnimatedPressable style={styles.multiDateRow} activeScale={0.98} onPress={() => handleOpenMultiCityDate(index)}>
+                      <Ionicons name="calendar-outline" size={scale(18)} color="#6B6670" />
+                      <View style={styles.multiDateText}><Text style={styles.fieldLabel}>DEPARTURE</Text><Text style={styles.dateValue}>{formatDate(segment.date)}</Text></View>
+                      <Text style={styles.inlineYear}>{formatYear(segment.date)}</Text>
+                      <Ionicons name="chevron-forward" size={scale(18)} color="#6B6670" />
+                    </AnimatedPressable>
+                  </View>
+                ))}
+                {multiCitySegments.length < 6 ? (
+                  <TouchableOpacity style={styles.addFlightButton} onPress={addMultiCitySegment} activeOpacity={0.75}>
+                    <Ionicons name="add" size={scale(18)} color={theme.colors.redDeep} /><Text style={styles.addFlightText}>Add another flight</Text>
+                  </TouchableOpacity>
+                ) : null}
+                <View style={styles.optionsRow}>
+                  <AnimatedPressable wrapperStyle={styles.optionHalf} style={styles.compactOption} activeScale={0.97} onPress={() => setShowTravellerSheet(true)}>
+                    <Ionicons name="person-outline" size={scale(20)} color="#6B6670" /><View style={styles.optionTextContainer}><Text style={styles.fieldLabel}>TRAVELLERS</Text><Text style={styles.optionValue}>{`${totalTravellers} ${totalTravellers > 1 ? "Travellers" : "Adult"}`}</Text></View><Ionicons name="chevron-down" size={scale(16)} color="#6B6670" />
+                  </AnimatedPressable>
+                  <AnimatedPressable wrapperStyle={styles.optionHalf} style={styles.compactOption} activeScale={0.97} onPress={() => setShowCabinSheet(true)}>
+                    <Ionicons name="business-outline" size={scale(20)} color="#6B6670" /><View style={styles.optionTextContainer}><Text style={styles.fieldLabel}>CLASS</Text><Text style={styles.optionValue}>{cabinClass}</Text></View><Ionicons name="chevron-down" size={scale(16)} color="#6B6670" />
+                  </AnimatedPressable>
+                </View>
+                <TravelPrimaryButton label="Search flights" onPress={handleSearchFlights} loading={searching} disabled={searching} />
+              </>
             ) : (
               <>
                 {/* FROM / TO */}
                 <View style={styles.routeCard}>
-                  {/* FROM column */}
-                  <AnimatedPressable accessibilityRole="button" accessibilityLabel={`Select departure airport${origin?.airportCode ? `, ${getAirportCity(origin, "")} ${origin.airportCode}` : ""}`} style={styles.airportBlock} activeScale={0.97} onPress={() => { setActiveSegmentIndex(null); setShowOriginModal(true); }}>
+                  <AnimatedPressable accessibilityRole="button" accessibilityLabel={`Select departure airport${origin?.airportCode ? `, ${getAirportCity(origin, "")} ${origin.airportCode}` : ""}`} style={styles.stackedAirportBlock} activeScale={0.97} onPress={() => openAirportSearch("origin")}>
                     <Text style={styles.fieldLabel}>FROM</Text>
-                    <Text style={[styles.cityName, !origin && styles.emptyField]} numberOfLines={1}>{getAirportCity(origin, "Select city")}</Text>
-                    {origin?.airportCode ? <Text style={styles.airportCode}>{origin.airportCode}</Text> : null}
+                    <View style={styles.airportValueRow}><Text style={[styles.cityName, !origin && styles.emptyField]} numberOfLines={1}>{getAirportCity(origin, "Select city")}</Text>{origin?.airportCode ? <Text style={styles.codePill}>{origin.airportCode}</Text> : null}</View>
                   </AnimatedPressable>
-
-                  {/* Swap button column — sits between FROM and TO */}
-                  <AnimatedPressable accessibilityRole="button" accessibilityLabel="Swap departure and arrival airports" style={styles.swapButton} activeScale={0.88} onPress={swapAirports}>
-                    <Ionicons name="swap-horizontal" size={scale(19)} color={theme.colors.redDeep} />
+                  <View style={styles.routeDivider} />
+                  <AnimatedPressable accessibilityRole="button" accessibilityLabel={`Select arrival airport${destination?.airportCode ? `, ${getAirportCity(destination, "")} ${destination.airportCode}` : ""}`} style={styles.stackedAirportBlock} activeScale={0.97} onPress={() => openAirportSearch("destination")}>
+                    <Text style={styles.fieldLabel}>TO</Text>
+                    <View style={styles.airportValueRow}><Text style={[styles.cityName, !destination && styles.emptyField]} numberOfLines={1}>{getAirportCity(destination, "Select city")}</Text>{destination?.airportCode ? <Text style={styles.codePill}>{destination.airportCode}</Text> : null}</View>
                   </AnimatedPressable>
-
-                  {/* TO column */}
-                  <AnimatedPressable accessibilityRole="button" accessibilityLabel={`Select arrival airport${destination?.airportCode ? `, ${getAirportCity(destination, "")} ${destination.airportCode}` : ""}`} style={[styles.airportBlock, styles.airportBlockRight]} activeScale={0.97} onPress={() => { setActiveSegmentIndex(null); setShowDestinationModal(true); }}>
-                    <Text style={[styles.fieldLabel, { textAlign: "right" }]}>TO</Text>
-                    <Text style={[styles.cityName, !destination && styles.emptyField, { textAlign: "right" }]} numberOfLines={1}>{getAirportCity(destination, "Select city")}</Text>
-                    {destination?.airportCode ? <Text style={[styles.airportCode, { textAlign: "right" }]}>{destination.airportCode}</Text> : null}
-                  </AnimatedPressable>
+                  <AnimatedPressable accessibilityRole="button" accessibilityLabel="Swap departure and arrival airports" style={styles.swapButton} activeScale={0.88} onPress={swapAirports}><Ionicons name="swap-vertical" size={scale(19)} color={theme.colors.redDeep} /></AnimatedPressable>
                 </View>
 
                 {/* Boarding-pass perforation divider */}
                 {/* DEPARTURE / RETURN */}
                 <View style={styles.dateRow}>
-                  <AnimatedPressable accessibilityRole="button" accessibilityLabel={`Departure date, ${departureDate ? formatDate(departureDate) : "not selected"}`} style={styles.dateBlock} activeScale={0.96} onPress={handleOpenDepartureDate}>
+                  <AnimatedPressable wrapperStyle={styles.optionHalf} accessibilityRole="button" accessibilityLabel={`Departure date, ${departureDate ? formatDate(departureDate) : "not selected"}`} style={styles.dateBlock} activeScale={0.96} onPress={handleOpenDepartureDate}>
                     <Text style={styles.fieldLabel}>DEPARTURE</Text>
                     <Text style={[styles.dateValue, !departureDate && styles.datePlaceholder]}>{departureDate ? formatDate(departureDate) : "Select date"}</Text>
+                    <Text style={styles.dateYear}>{formatYear(departureDate)}</Text>
                   </AnimatedPressable>
-                  <View style={styles.dateDivider} />
-                  <AnimatedPressable accessibilityRole="button" accessibilityLabel={tripType === "roundtrip" && returnDate ? `Return date, ${formatDate(returnDate)}` : "Add return date"} style={styles.dateBlock} activeScale={0.96} onPress={handleOpenReturnDate}>
+                  <AnimatedPressable wrapperStyle={styles.optionHalf} accessibilityRole="button" accessibilityLabel={tripType === "roundtrip" && returnDate ? `Return date, ${formatDate(returnDate)}` : "Add return date"} style={[styles.dateBlock, tripType === "oneway" && styles.returnDateEmpty]} activeScale={0.96} onPress={handleOpenReturnDate}>
                     <Text style={styles.fieldLabel}>RETURN</Text>
                     {tripType === "roundtrip" && returnDate
-                      ? <Text style={styles.dateValue}>{formatDate(returnDate)}</Text>
+                      ? <><Text style={styles.dateValue}>{formatDate(returnDate)}</Text><Text style={styles.dateYear}>{formatYear(returnDate)}</Text></>
                       : <Text style={styles.addReturnText}>+ Add return</Text>}
                   </AnimatedPressable>
                 </View>
 
                 {/* TRAVELLERS */}
-                <AnimatedPressable accessibilityRole="button" accessibilityLabel={`${totalTravellers} ${totalTravellers > 1 ? "travellers" : "adult"}`} style={styles.optionRow} activeScale={0.97} onPress={() => setShowTravellerSheet(true)}>
-                  <View style={styles.optionIconCircle}><Ionicons name="person-outline" size={scale(18)} color={theme.colors.redDeep} /></View>
-                  <View style={styles.optionTextContainer}>
-                    <Text style={styles.fieldLabel}>TRAVELLERS</Text>
-                    <Text style={styles.optionValue}>{`${totalTravellers} ${totalTravellers > 1 ? "Travellers" : "Adult"}`}</Text>
-                  </View>
-                  <Ionicons name="chevron-down" size={scale(20)} color={theme.colors.slateSoft} />
-                </AnimatedPressable>
-
-                {/* CABIN */}
-                <AnimatedPressable accessibilityRole="button" accessibilityLabel={`Cabin class, ${cabinClass}`} style={styles.optionRow} activeScale={0.97} onPress={() => setShowCabinSheet(true)}>
-                  <View style={styles.optionIconCircle}><Ionicons name="briefcase-outline" size={scale(18)} color={theme.colors.redDeep} /></View>
-                  <View style={styles.optionTextContainer}>
-                    <Text style={styles.fieldLabel}>CABIN</Text>
-                    <Text style={styles.optionValue}>{cabinClass}</Text>
-                  </View>
-                  <Ionicons name="chevron-down" size={scale(20)} color={theme.colors.slateSoft} />
-                </AnimatedPressable>
+                <View style={styles.optionsRow}>
+                  <AnimatedPressable wrapperStyle={styles.optionHalf} accessibilityRole="button" accessibilityLabel={`${totalTravellers} ${totalTravellers > 1 ? "travellers" : "adult"}`} style={styles.compactOption} activeScale={0.97} onPress={() => setShowTravellerSheet(true)}><Ionicons name="person-outline" size={scale(20)} color="#6B6670" /><View style={styles.optionTextContainer}><Text style={styles.fieldLabel}>TRAVELLERS</Text><Text style={styles.optionValue}>{`${totalTravellers} ${totalTravellers > 1 ? "Travellers" : "Adult"}`}</Text></View><Ionicons name="chevron-down" size={scale(16)} color="#6B6670" /></AnimatedPressable>
+                  <AnimatedPressable wrapperStyle={styles.optionHalf} accessibilityRole="button" accessibilityLabel={`Cabin class, ${cabinClass}`} style={styles.compactOption} activeScale={0.97} onPress={() => setShowCabinSheet(true)}><Ionicons name="business-outline" size={scale(20)} color="#6B6670" /><View style={styles.optionTextContainer}><Text style={styles.fieldLabel}>CLASS</Text><Text style={styles.optionValue}>{cabinClass}</Text></View><Ionicons name="chevron-down" size={scale(16)} color="#6B6670" /></AnimatedPressable>
+                </View>
 
                 {/* Search Flights button — same gradient / height / radius / shadow as HotelsScreen */}
-                <TravelPrimaryButton label="Search Flights" onPress={handleSearchFlights} loading={searching} disabled={searching} />
+                <TravelPrimaryButton label="Search flights" onPress={handleSearchFlights} loading={searching} disabled={searching} />
               </>
             )}
           </Animated.View>
 
-          <OffersCarousel serviceType="flight" />
         </View>
       </ScrollView>
 
@@ -343,12 +401,6 @@ export default function FlightSearchScreen({ navigation, route }) {
           accentColor={theme.colors.redDeep}
         />
       )}
-
-      {/* Airport Modals — fully preserved */}
-      <AirportSearchModal visible={showOriginModal} title="Select Departure City" onClose={() => setShowOriginModal(false)}
-        onSelectAirport={(sel) => { if (activeSegmentIndex !== null) updateMultiCitySegment(activeSegmentIndex, activeSegmentTarget, sel); else setOrigin(sel); }} />
-      <AirportSearchModal visible={showDestinationModal} title="Select Arrival City" onClose={() => setShowDestinationModal(false)}
-        onSelectAirport={(sel) => { if (activeSegmentIndex !== null) updateMultiCitySegment(activeSegmentIndex, activeSegmentTarget, sel); else setDestination(sel); }} />
 
       {/* Bottom Sheets — fully preserved */}
       <TravellerBottomSheet visible={showTravellerSheet} travellers={travellers} onClose={() => setShowTravellerSheet(false)} onApply={(u) => updateTravellers(u)} />
@@ -375,7 +427,6 @@ const styles = StyleSheet.create({
   // Compact white surface with a modest overlap below the hero.
   cardContainer: { marginHorizontal: theme.spacing.md, marginTop: -theme.spacing.xl },
   card: { backgroundColor: theme.colors.card, borderRadius: scale(20), padding: theme.spacing.md, shadowColor: theme.colors.ink, shadowOffset: { width: 0, height: scale(5) }, shadowOpacity: 0.07, shadowRadius: scale(12), elevation: 3 },
-  formHeading: { marginBottom: theme.spacing.md, fontFamily: theme.typography.fontFamily.display.bold, fontSize: scale(21), lineHeight: scale(26), letterSpacing: -0.3, color: theme.colors.ink },
 
   // Segmented trip-type control
   segmentedRow:  { flexDirection: "row", backgroundColor: theme.colors.cloud, borderRadius: scale(12), padding: scale(3), marginBottom: theme.spacing.sm, borderWidth: 1, borderColor: theme.colors.line },
@@ -384,17 +435,16 @@ const styles = StyleSheet.create({
   segLabel:      { fontSize: scale(12), fontWeight: "500", color: "#8992A9" },
   segLabelActive:{ fontWeight: "700", color: theme.colors.redDeep },
 
-  // FROM / TO route row — 3-column flex (no absolute positioning)
-  routeCard:        { flexDirection: "row", alignItems: "center", paddingHorizontal: scale(10), paddingVertical: scale(8), borderRadius: scale(14), backgroundColor: theme.colors.cloud, borderWidth: 1, borderColor: theme.colors.line, marginBottom: theme.spacing.sm },
-  airportBlock:     { flex: 1, flexBasis: 0, minWidth: 0, minHeight: 56, justifyContent: "center" },
-  airportBlockRight:{ alignItems: "flex-end" },
+  routeCard:        { position: "relative", borderRadius: scale(16), backgroundColor: "#FAF8F8", borderWidth: 1, borderColor: "#E8E1E1", marginBottom: theme.spacing.sm },
+  stackedAirportBlock: { minHeight: scale(68), justifyContent: "center", paddingHorizontal: scale(16), paddingRight: scale(70) },
+  routeDivider: { height: 1, backgroundColor: "#E8E1E1" },
+  airportValueRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minWidth: 0 },
   fieldLabel:       { fontSize: scale(9), fontWeight: "800", color: "#94A3B8", letterSpacing: 0.7, textTransform: "uppercase", marginBottom: scale(2) },
-  cityName:         { fontSize: scale(13), fontWeight: "700", color: theme.colors.ink, marginBottom: scale(1) },
+  cityName:         { flexShrink: 1, fontSize: scale(17), fontWeight: "800", color: theme.colors.ink, marginBottom: scale(1) },
   emptyField:       { color: "#9CA3AF", fontWeight: "500" },
-  airportCode:      { fontSize: scale(18), fontWeight: "900", color: theme.colors.ink, lineHeight: scale(22) },
+  codePill: { marginLeft: scale(10), paddingHorizontal: scale(11), paddingVertical: scale(6), borderRadius: scale(9), backgroundColor: "#F0EDED", color: "#302C31", fontSize: scale(12), fontWeight: "800" },
 
-  // Swap button — inline flex item, no absolute positioning
-  swapButton: { width: 44, height: 44, borderRadius: 22, backgroundColor: theme.colors.card, borderWidth: 1, borderColor: "#F1CDD3", justifyContent: "center", alignItems: "center", marginHorizontal: scale(6), shadowColor: theme.colors.ink, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.08, shadowRadius: 5, elevation: 2 },
+  swapButton: { position: "absolute", right: scale(60), top: scale(51), width: scale(40), height: scale(40), borderRadius: scale(20), backgroundColor: theme.colors.card, borderWidth: 1, borderColor: "#E8E1E1", justifyContent: "center", alignItems: "center", shadowColor: theme.colors.ink, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.08, shadowRadius: 5, elevation: 3, zIndex: 2 },
 
   // Boarding-pass perforation divider
   perforationDivider:  { flexDirection: "row", alignItems: "center", height: scale(16), position: "relative", overflow: "hidden", marginBottom: scale(2) },
@@ -403,18 +453,36 @@ const styles = StyleSheet.create({
   dashedLine:          { flex: 1, height: 1, borderStyle: "dashed", borderWidth: 1, borderColor: "#E7E9F2", marginHorizontal: scale(12) },
 
   // Date row
-  dateRow:      { flexDirection: "row", marginBottom: theme.spacing.sm, padding: scale(3), borderRadius: scale(14), backgroundColor: theme.colors.card, borderWidth: 1, borderColor: theme.colors.line },
-  dateBlock:    { flex: 1, minHeight: 52, justifyContent: "center", paddingHorizontal: scale(9) },
-  dateDivider:  { width: 1, backgroundColor: "#E7E9F2", marginHorizontal: scale(9), alignSelf: "stretch" },
-  dateValue:    { fontSize: scale(13), fontWeight: "700", color: "#0F172A" },
+  dateRow:      { flexDirection: "row", gap: scale(10), marginBottom: theme.spacing.sm },
+  dateBlock:    { minHeight: scale(76), justifyContent: "center", paddingHorizontal: scale(14), borderRadius: scale(15), backgroundColor: "#FAF8F8", borderWidth: 1, borderColor: "#E8E1E1" },
+  returnDateEmpty: { borderStyle: "dashed", borderColor: "#D9BFC2" },
+  dateValue:    { fontSize: scale(15), fontWeight: "800", color: "#17141A" },
+  dateYear: { marginTop: scale(1), fontSize: scale(11), color: "#777079" },
   datePlaceholder:{ color: "#9CA3AF", fontWeight: "500" },
   addReturnText:  { fontSize: scale(13), fontWeight: "700", color: "#B4182A" },
 
-  // Option rows (Travellers / Cabin) — mirrors HotelsScreen input rows
-  optionRow:          { flexDirection: "row", alignItems: "center", minHeight: 52, backgroundColor: theme.colors.cloud, borderWidth: 1, borderColor: theme.colors.line, borderRadius: scale(14), paddingHorizontal: scale(12), marginBottom: scale(8) },
-  optionIconCircle:   { width: scale(34), height: scale(34), backgroundColor: "#FFF0F2", borderRadius: scale(11), justifyContent: "center", alignItems: "center", marginRight: scale(9) },
+  optionsRow: { flexDirection: "row", gap: scale(10), marginBottom: scale(10) },
+  optionHalf: { flex: 1 },
+  compactOption: { flexDirection: "row", alignItems: "center", minHeight: scale(62), backgroundColor: "#FAF8F8", borderWidth: 1, borderColor: "#E8E1E1", borderRadius: scale(15), paddingHorizontal: scale(12), gap: scale(8) },
   optionTextContainer:{ flex: 1 },
   optionValue:        { fontSize: scale(13), fontWeight: "600", color: "#1F2937" },
+
+  multiSegmentCard: { borderRadius: scale(15), borderWidth: 1, borderColor: "#E8E1E1", backgroundColor: "#FAF8F8", overflow: "hidden", marginBottom: scale(10) },
+  multiHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: scale(14), paddingTop: scale(11) },
+  multiFlightLabel: { fontSize: scale(9), fontWeight: "800", letterSpacing: 1.1, color: "#777079" },
+  multiRouteRow: { flexDirection: "row", alignItems: "center", paddingHorizontal: scale(14), paddingBottom: scale(11) },
+  multiAirportHalf: { flex: 1, minWidth: 0 },
+  multiAirport: { minHeight: scale(48), justifyContent: "center" },
+  multiAirportRight: { alignItems: "flex-end" },
+  multiFieldLabel: { fontSize: scale(9), fontWeight: "700", color: "#777079", marginBottom: scale(3) },
+  multiCityName: { fontSize: scale(15), fontWeight: "800", color: "#17141A" },
+  multiAirportCode: { marginTop: scale(2), fontSize: scale(10), fontWeight: "700", color: "#777079" },
+  alignRight: { textAlign: "right" },
+  multiDateRow: { minHeight: scale(55), borderTopWidth: 1, borderTopColor: "#E8E1E1", backgroundColor: "#FFFFFF", flexDirection: "row", alignItems: "center", paddingHorizontal: scale(14), gap: scale(10) },
+  multiDateText: { flex: 1 },
+  inlineYear: { fontSize: scale(11), color: "#777079" },
+  addFlightButton: { minHeight: scale(50), borderWidth: 1, borderStyle: "dashed", borderColor: "#D9BFC2", borderRadius: scale(14), flexDirection: "row", alignItems: "center", justifyContent: "center", gap: scale(7), marginBottom: scale(10) },
+  addFlightText: { color: theme.colors.redDeep, fontSize: scale(13), fontWeight: "700" },
 
   // Search button — identical gradient / height / radius / shadow to HotelsScreen
   searchButtonWrapper: { marginTop: scale(1), shadowColor: "rgba(192,39,45,0.25)", shadowOffset: { width: 0, height: scale(4) }, shadowOpacity: 1, shadowRadius: scale(9), elevation: 3 },

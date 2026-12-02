@@ -102,7 +102,7 @@ export const PassengerCard = React.memo(({
           label="NATIONALITY"
           value={passenger.nationality}
           onChangeText={(val) => onUpdatePassenger(index, "nationality", val)}
-          placeholder="e.g. Indian"
+          placeholder="India or ISO code (e.g. US)"
           iconName="globe-outline"
           error={errors[`p-${index}-nationality`]}
           containerStyle={styles.flex1}

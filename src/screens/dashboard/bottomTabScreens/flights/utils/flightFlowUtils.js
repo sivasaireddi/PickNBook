@@ -116,7 +116,8 @@ export function validateFlightPassenger(passenger = {}, { international = false,
   const type = String(passenger.passengerType || "Adult").toLowerCase();
   if (String(passenger.firstName || "").trim().length < 2) invalid.push("firstName");
   if (String(passenger.lastName || "").trim().length < 2) invalid.push("lastName");
-  if (!String(passenger.nationality || "").trim()) invalid.push("nationality");
+  const nationality = String(passenger.nationality || "").trim().toUpperCase();
+  if (!["IN", "IND", "INDIA", "INDIAN"].includes(nationality) && !/^[A-Z]{2}$/.test(nationality)) invalid.push("nationality");
   const dob = parseDateOnly(passenger.dob);
   const departure = parseDateOnly(departureDate) || new Date();
   if (type !== "adult" || international) {

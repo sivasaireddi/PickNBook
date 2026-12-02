@@ -105,6 +105,8 @@ export default function FlightPassengerDetailsScreen({ route, navigation }) {
   const [contact, setContact] = useState({
     email: flowState.contact?.email || "",
     mobile: flowState.contact?.mobile || "",
+    addressLine1: flowState.contact?.addressLine1 || "",
+    city: flowState.contact?.city || "",
   });
 
   // Fare Rule Modal State
@@ -216,11 +218,11 @@ export default function FlightPassengerDetailsScreen({ route, navigation }) {
         lastName,
         gender: traveler.gender === "Transgender" ? "Others" : (traveler.gender || "Male"),
         dob: traveler.dateOfBirth || traveler.dob || next[0].dob,
-        nationality: traveler.nationality || next[0].nationality,
-        passportNo: traveler.passportNumber || traveler.passportNo || next[0].passportNo,
-        passportExpiry: traveler.passportExpiry || next[0].passportExpiry,
-        passportIssueDate: traveler.passportIssueDate || next[0].passportIssueDate,
-        passportIssueCountryCode: traveler.passportIssueCountryCode || next[0].passportIssueCountryCode,
+        nationality: traveler.nationality || "",
+        passportNo: traveler.passportNumber || traveler.passportNo || "",
+        passportExpiry: traveler.passportExpiry || "",
+        passportIssueDate: traveler.passportIssueDate || "",
+        passportIssueCountryCode: traveler.passportIssueCountryCode || "",
       };
       return next;
     });
@@ -254,6 +256,7 @@ export default function FlightPassengerDetailsScreen({ route, navigation }) {
   // Contact field updater
   const updateContact = useCallback((field, value) => {
     setContact((prev) => ({ ...prev, [field]: value }));
+    setErrors((prev) => ({ ...prev, [field]: undefined }));
   }, []);
 
   // Form validation
@@ -278,6 +281,16 @@ export default function FlightPassengerDetailsScreen({ route, navigation }) {
     }
     if (!/^\d{10}$/.test(contact.mobile.trim())) {
       nextErrors["mobile"] = "Enter a valid 10-digit mobile number";
+      isValid = false;
+    }
+    const addressLine1 = String(contact.addressLine1 || "").trim();
+    if (!addressLine1) {
+      nextErrors["addressLine1"] = "Enter a valid address";
+      isValid = false;
+    }
+    const city = String(contact.city || "").trim();
+    if (!city) {
+      nextErrors["city"] = "Enter a valid city";
       isValid = false;
     }
 
