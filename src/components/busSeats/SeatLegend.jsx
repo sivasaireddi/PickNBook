@@ -1,119 +1,73 @@
 import React, { memo } from "react";
-import { Image, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import { BUS_SEAT_COLORS } from "../../theme/busSeatTheme";
+import { GenderVector } from "./BusSeatVectors";
 
 const LEGEND_ITEMS = [
   {
     key: "available",
     label: "Available",
-    type: "seat",
-    borderColor: BUS_SEAT_COLORS.availableBorder,
-    stripColor: BUS_SEAT_COLORS.availableStrip,
-    bgColor: BUS_SEAT_COLORS.availableBg,
+    bg: BUS_SEAT_COLORS.availableBg,
+    border: BUS_SEAT_COLORS.availableBorder,
+    gender: null,
   },
   {
-    key: "female",
-    label: "Female",
-    type: "image",
-    imageSource: require("../../../assets/woman.png"),
-  },
-  {
-    key: "male",
-    label: "Male",
-    type: "image",
-    imageSource: require("../../../assets/man.png"),
-  },
-  {
-    key: "femaleBooked",
-    label: "Female Booked",
-    type: "femaleBooked",
+    key: "selected",
+    label: "Selected",
+    bg: BUS_SEAT_COLORS.selectedBg,
+    border: BUS_SEAT_COLORS.selectedBorder,
+    gender: null,
   },
   {
     key: "booked",
     label: "Booked",
-    type: "seat",
-    borderColor: BUS_SEAT_COLORS.bookedBorder,
-    stripColor: BUS_SEAT_COLORS.bookedStrip,
-    bgColor: BUS_SEAT_COLORS.bookedBg,
+    bg: BUS_SEAT_COLORS.bookedBg,
+    border: BUS_SEAT_COLORS.bookedBorder,
+    gender: null,
+  },
+  {
+    key: "female",
+    label: "Female",
+    bg: BUS_SEAT_COLORS.femaleBg,
+    border: BUS_SEAT_COLORS.femaleBorder,
+    gender: "female",
+  },
+  {
+    key: "male",
+    label: "Male",
+    bg: BUS_SEAT_COLORS.maleBg,
+    border: BUS_SEAT_COLORS.maleBorder,
+    gender: "male",
   },
 ];
 
-const LegendCard = memo(({ item }) => {
-  return (
-    <View style={styles.legendItem}>
-      <View style={styles.iconContainer}>
-        {item.type === "seat" && (
-          <View
-            style={[
-              styles.miniSeat,
-              {
-                borderColor: item.borderColor,
-                backgroundColor: item.bgColor,
-              },
-            ]}
-          >
-            <View
-              style={[
-                styles.miniSeatPillow,
-                { backgroundColor: item.borderColor },
-              ]}
-            />
-            <View
-              style={[
-                styles.miniSeatStrip,
-                { backgroundColor: item.stripColor },
-              ]}
-            />
-          </View>
-        )}
-
-        {item.type === "image" && (
-          <Image
-            source={item.imageSource}
-            style={[
-              styles.genderIcon,
-              {
-                tintColor:
-                  item.key === "female"
-                    ? BUS_SEAT_COLORS.femaleBorder
-                    : BUS_SEAT_COLORS.maleBorder,
-              },
-            ]}
-            resizeMode="contain"
-          />
-        )}
-
-        {item.type === "femaleBooked" && (
-          <View style={styles.femaleBookedSeat}>
-            <View style={styles.femaleBookedPillow} />
-            <Image
-              source={require("../../../assets/woman.png")}
-              style={[
-                styles.femaleBookedGenderIcon,
-                { tintColor: BUS_SEAT_COLORS.femaleBookedText },
-              ]}
-              resizeMode="contain"
-            />
-          </View>
-        )}
-      </View>
-
-      <Text
-        numberOfLines={1}
-        style={styles.legendText}
-      >
-        {item.label}
-      </Text>
+const LegendChip = memo(({ item }) => (
+  <View style={styles.legendItem}>
+    <View
+      style={[
+        styles.swatch,
+        {
+          backgroundColor: item.bg,
+          borderColor: item.border,
+        },
+      ]}
+    >
+      {item.gender ? (
+        <GenderVector gender={item.gender} size={11} color={item.border} />
+      ) : null}
     </View>
-  );
-});
+    <Text numberOfLines={1} style={styles.legendText}>
+      {item.label}
+    </Text>
+  </View>
+));
 
 const SeatLegend = () => {
   return (
     <View style={styles.container}>
-      <View style={styles.legendContainer}>
+      <View style={styles.legendRow}>
         {LEGEND_ITEMS.map((item) => (
-          <LegendCard key={item.key} item={item} />
+          <LegendChip key={item.key} item={item} />
         ))}
       </View>
     </View>
@@ -124,84 +78,36 @@ export default memo(SeatLegend);
 
 const styles = StyleSheet.create({
   container: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: BUS_SEAT_COLORS.cardSurface,
     borderBottomWidth: 1,
-    borderBottomColor: "#F3F4F6",
+    borderBottomColor: BUS_SEAT_COLORS.borderLight,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
   },
-  legendContainer: {
+  legendRow: {
     flexDirection: "row",
-    justifyContent: "center",
-    flexWrap: "wrap",
     alignItems: "center",
-    columnGap: 4,
-    rowGap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 10,
+    justifyContent: "space-evenly",
+    gap: 4,
   },
   legendItem: {
-    flexGrow: 1,
-    flexShrink: 0,
+    flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 0,
+    gap: 4,
+    flexShrink: 1,
   },
-  iconContainer: {
-    height: 30,
+  swatch: {
+    width: 15,
+    height: 15,
+    borderRadius: 4,
+    borderWidth: 1.4,
+    alignItems: "center",
     justifyContent: "center",
-    alignItems: "center",
-    marginBottom: 1,
-  },
-  genderIcon: {
-    width: 25,
-    height: 25,
-  },
-  femaleBookedGenderIcon: {
-    width: 18,
-    height: 18,
-    marginTop: 2,
-  },
-  miniSeat: {
-    width: 20,
-    height: 22,
-    borderRadius: 4,
-    borderWidth: 1.5,
-    justifyContent: "space-between",
-    alignItems: "center",
-    overflow: "hidden",
-  },
-  miniSeatPillow: {
-    width: "70%",
-    height: 3,
-    borderBottomLeftRadius: 1,
-    borderBottomRightRadius: 1,
-  },
-  miniSeatStrip: {
-    width: "100%",
-    height: 3.5,
-  },
-  femaleBookedSeat: {
-    width: 25,
-    height: 27,
-    borderRadius: 4,
-    borderWidth: 1.5,
-    borderColor: BUS_SEAT_COLORS.femaleBookedLegendBorder,
-    backgroundColor: BUS_SEAT_COLORS.femaleBookedBg,
-    alignItems: "center",
-    justifyContent: "space-between",
-    overflow: "hidden",
-  },
-  femaleBookedPillow: {
-    width: "70%",
-    height: 3,
-    backgroundColor: BUS_SEAT_COLORS.femaleBookedStrip,
-    borderBottomLeftRadius: 1,
-    borderBottomRightRadius: 1,
   },
   legendText: {
-    fontSize: 11.5,
-    fontWeight: "500",
-    color: "#1F2937",
-    textAlign: "center",
-    flexShrink: 0,
-    lineHeight: 14,
+    fontSize: 10.5,
+    fontWeight: "600",
+    color: BUS_SEAT_COLORS.textSecondary,
+    includeFontPadding: false,
   },
 });

@@ -1,22 +1,81 @@
 import React, { memo } from "react";
-import {
-  Image,
-  StyleSheet,
-  View,
-  Pressable,
-} from "react-native";
-import Animated, {
-  useSharedValue,
-  useAnimatedStyle,
-  withTiming,
-} from "react-native-reanimated";
-import { BUS_SEAT_COLORS, BUS_SEAT_SHADOWS } from "../../theme/busSeatTheme";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { BUS_SEAT_COLORS } from "../../theme/busSeatTheme";
+
+export const SEAT_PRICE_BAND_HEIGHT = 11;
 
 const formatPrice = (val = 0) => {
   const num = Number(val);
   if (!Number.isFinite(num) || num <= 0) return "";
-  const rounded = Math.round(num);
-  return `\u20B9${rounded}`;
+  return `\u20B9${Math.round(num)}`;
+};
+
+const getSeatVisualTheme = ({ isSelected, isBooked, gender }) => {
+  if (isSelected) {
+    return {
+      bodyFill: BUS_SEAT_COLORS.selectedBg,
+      strokeColor: BUS_SEAT_COLORS.selectedBorder,
+      pillowFill: BUS_SEAT_COLORS.selectedPillow,
+      labelColor: BUS_SEAT_COLORS.selectedText,
+      priceColor: BUS_SEAT_COLORS.selectedPriceText,
+    };
+  }
+
+  if (isBooked) {
+    if (gender === "female") {
+      return {
+        bodyFill: BUS_SEAT_COLORS.femaleBookedBg,
+        strokeColor: BUS_SEAT_COLORS.femaleBookedBorder,
+        pillowFill: BUS_SEAT_COLORS.femaleBookedPillow,
+        labelColor: BUS_SEAT_COLORS.bookedText,
+        priceColor: BUS_SEAT_COLORS.bookedText,
+      };
+    }
+    if (gender === "male") {
+      return {
+        bodyFill: BUS_SEAT_COLORS.maleBookedBg,
+        strokeColor: BUS_SEAT_COLORS.maleBookedBorder,
+        pillowFill: BUS_SEAT_COLORS.maleBookedPillow,
+        labelColor: BUS_SEAT_COLORS.bookedText,
+        priceColor: BUS_SEAT_COLORS.bookedText,
+      };
+    }
+    return {
+      bodyFill: BUS_SEAT_COLORS.bookedBg,
+      strokeColor: BUS_SEAT_COLORS.bookedBorder,
+      pillowFill: BUS_SEAT_COLORS.bookedPillow,
+      labelColor: BUS_SEAT_COLORS.bookedText,
+      priceColor: BUS_SEAT_COLORS.bookedText,
+    };
+  }
+
+  if (gender === "female") {
+    return {
+      bodyFill: BUS_SEAT_COLORS.femaleBg,
+      strokeColor: BUS_SEAT_COLORS.femaleBorder,
+      pillowFill: BUS_SEAT_COLORS.femalePillow,
+      labelColor: BUS_SEAT_COLORS.femaleText,
+      priceColor: BUS_SEAT_COLORS.femalePriceText,
+    };
+  }
+
+  if (gender === "male") {
+    return {
+      bodyFill: BUS_SEAT_COLORS.maleBg,
+      strokeColor: BUS_SEAT_COLORS.maleBorder,
+      pillowFill: BUS_SEAT_COLORS.malePillow,
+      labelColor: BUS_SEAT_COLORS.maleText,
+      priceColor: BUS_SEAT_COLORS.malePriceText,
+    };
+  }
+
+  return {
+    bodyFill: BUS_SEAT_COLORS.availableBg,
+    strokeColor: BUS_SEAT_COLORS.availableBorder,
+    pillowFill: BUS_SEAT_COLORS.availablePillow,
+    labelColor: BUS_SEAT_COLORS.availableText,
+    priceColor: BUS_SEAT_COLORS.availablePriceText,
+  };
 };
 
 const SeatItem = ({
@@ -30,25 +89,19 @@ const SeatItem = ({
   left,
   top,
   isSleeper,
-  staggerIndex = 0,
+  isVerticalSleeper = false,
 }) => {
-  const pressScale = useSharedValue(1);
-
-  const animatedStyle = useAnimatedStyle(() => ({
-    transform: [
-      { scale: pressScale.value },
-    ],
-  }));
-
   const isBooked = Boolean(seat?.isBooked);
   const gender = String(
-    seat?.gender ?? seat?.seatGender ?? seat?.type ?? ""
+    seat?.gender ?? seat?.seatGender ?? seat?.type ?? "",
   ).toLowerCase();
 
-  // Keep the existing fare data path intact; the formatted value is no longer rendered in the seat.
+  const seatCode = String(seat?.seatCode ?? seat?.seatName ?? "").trim();
+
   const priceVal =
     seat?.priceInr ??
     seat?.price ??
+    seat?.Price?.B2CDisplayFare ??
     seat?.Price?.BaseFare ??
     seat?.Price?.baseFare ??
     seat?.baseFare ??
@@ -58,174 +111,145 @@ const SeatItem = ({
     0;
   const formattedPrice = formatPrice(priceVal);
 
-  // Compute theme according to status rules
-  const getTheme = () => {
-    if (isSelected) {
-      return {
-        bgColor: BUS_SEAT_COLORS.selectedBg,
-        borderColor: BUS_SEAT_COLORS.selectedBorder,
-        stripColor: BUS_SEAT_COLORS.selectedStrip,
-        textColor: BUS_SEAT_COLORS.selectedText,
-        priceColor: BUS_SEAT_COLORS.selectedPriceText,
-        shadow: BUS_SEAT_SHADOWS.selectedGlow,
-      };
-    }
+  const theme = getSeatVisualTheme({ isSelected, isBooked, gender });
 
-    if (isBooked) {
-      if (gender === "female") {
-        return {
-          bgColor: BUS_SEAT_COLORS.femaleBookedBg,
-          borderColor: BUS_SEAT_COLORS.femaleBookedBorder,
-          stripColor: BUS_SEAT_COLORS.femaleBookedStrip,
-          pillowColor: BUS_SEAT_COLORS.femaleBookedStrip,
-          // Keep the female-booked top pillow pink, but remove the pink
-          // indicator from the bottom of the seat.
-          bottomStripColor: BUS_SEAT_COLORS.femaleBookedBg,
-          textColor: BUS_SEAT_COLORS.femaleBookedText,
-          priceColor: BUS_SEAT_COLORS.femaleBookedText,
-          borderWidth: 1.8,
-          shadow: null,
-        };
-      }
-      return {
-        bgColor: BUS_SEAT_COLORS.bookedBg,
-        borderColor: BUS_SEAT_COLORS.bookedBorder,
-        stripColor: BUS_SEAT_COLORS.bookedStrip,
-        textColor: BUS_SEAT_COLORS.bookedText,
-        priceColor: BUS_SEAT_COLORS.bookedText,
-        borderWidth: 1.8,
-        shadow: null,
-      };
-    }
+  const slotWidth = Math.max(24, Number(width) || 34);
+  const slotHeight = Math.max(32, Number(height) || 40);
+  const iconWidth = Math.max(24, slotWidth - 2);
+  const iconHeight = Math.max(22, slotHeight - SEAT_PRICE_BAND_HEIGHT);
 
-    if (gender === "female") {
-      return {
-        bgColor: BUS_SEAT_COLORS.femaleBg,
-        borderColor: BUS_SEAT_COLORS.femaleBorder,
-        stripColor: BUS_SEAT_COLORS.femaleStrip,
-        textColor: BUS_SEAT_COLORS.femaleText,
-        priceColor: BUS_SEAT_COLORS.femalePriceText,
-        shadow: BUS_SEAT_SHADOWS.card,
-      };
-    }
+  const codeFontSize = isSleeper
+    ? Math.max(8, Math.min(10, iconWidth * 0.27))
+    : Math.max(7.5, Math.min(9.5, iconWidth * 0.27));
 
-    if (gender === "male") {
-      return {
-        bgColor: BUS_SEAT_COLORS.maleBg,
-        borderColor: BUS_SEAT_COLORS.maleBorder,
-        stripColor: BUS_SEAT_COLORS.maleStrip,
-        textColor: BUS_SEAT_COLORS.maleText,
-        priceColor: BUS_SEAT_COLORS.malePriceText,
-        shadow: BUS_SEAT_SHADOWS.card,
-      };
-    }
-
-    // Default Available
-    return {
-      bgColor: BUS_SEAT_COLORS.availableBg,
-      borderColor: BUS_SEAT_COLORS.availableBorder,
-      stripColor: BUS_SEAT_COLORS.availableStrip,
-      textColor: BUS_SEAT_COLORS.availableText,
-      priceColor: BUS_SEAT_COLORS.availablePriceText,
-      borderWidth: 1.8,
-      shadow: BUS_SEAT_SHADOWS.card,
-    };
-  };
-
-  const theme = getTheme();
-
-  const handlePressIn = () => {
-    if (isBooked) return;
-    pressScale.value = withTiming(0.95, { duration: 150 });
-  };
-
-  const handlePressOut = () => {
-    if (isBooked) return;
-    pressScale.value = withTiming(1, { duration: 180 });
-  };
-
-  const genderImageSource =
-    gender === "female"
-      ? require("../../../assets/woman.png")
-      : !isBooked && gender === "male"
-        ? require("../../../assets/man.png")
-        : null;
-  const seatMinDimension = Math.min(Number(width) || 0, Number(height) || 0);
-  const genderIconSize = Math.max(12, Math.min(40, seatMinDimension * 0.42));
-  const seatRadius = Math.max(8, Math.min(11, seatMinDimension * 0.25));
-  const genderIconColor =
-    gender === "female"
-      ? isBooked
-        ? BUS_SEAT_COLORS.femaleBookedText
-        : BUS_SEAT_COLORS.femaleBorder
-      : BUS_SEAT_COLORS.maleText;
-
-  return (
-    <Animated.View
-      style={[
-        styles.absoluteContainer,
-        { left, top, width, height },
-        animatedStyle,
-      ]}
-    >
-      <Pressable
-        disabled={isBooked}
-        onPressIn={handlePressIn}
-        onPressOut={handlePressOut}
-        onPress={() => onPressSeat?.(seat?.seatCode)}
+  const renderLabel = () => {
+    if (isBooked || !seatCode) return null;
+    return (
+      <Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.65}
         style={[
-          styles.seatCard,
-          theme.shadow,
-          {
-            backgroundColor: theme.bgColor,
-            borderColor: theme.borderColor,
-            borderRadius: seatRadius,
-            ...(theme.borderWidth ? { borderWidth: theme.borderWidth } : {}),
-          },
-          isFilteredOut && styles.filteredOut,
+          styles.seatCodeText,
+          { color: theme.labelColor, fontSize: codeFontSize },
         ]}
       >
-        {/* Top Pillow / Headrest */}
-        <View
-          style={[
-            styles.pillow,
-            {
-              backgroundColor: theme.pillowColor || theme.borderColor,
-              height: isSleeper ? 5 : 3,
-            },
-          ]}
-        />
+        {seatCode}
+      </Text>
+    );
+  };
 
-        {/* Center gender icon. Seat IDs and fares remain in the data and are not rendered here. */}
-        <View style={styles.contentStack}>
-          {genderImageSource ? (
-            <Image
-              source={genderImageSource}
+  return (
+    <View style={[styles.absoluteContainer, { left, top, width: slotWidth, height: slotHeight }]}>
+      <Pressable
+        disabled={isBooked}
+        onPress={() => onPressSeat?.(seat?.seatCode)}
+        style={({ pressed }) => [
+          styles.pressableSlot,
+          isFilteredOut && styles.filteredOut,
+          pressed && !isBooked && styles.pressedSeat,
+        ]}
+      >
+        {isVerticalSleeper ? (
+          <View
+            style={[
+              styles.sleeperShell,
+              {
+                width: iconWidth,
+                height: iconHeight,
+                backgroundColor: theme.bodyFill,
+                borderColor: theme.strokeColor,
+                flexDirection: "row",
+                justifyContent: "flex-start",
+                alignItems: "center",
+                paddingLeft: 5,
+              },
+            ]}
+          >
+            <View
               style={[
-                styles.genderIcon,
+                styles.verticalSleeperPillow,
+                { backgroundColor: theme.pillowFill },
+              ]}
+            />
+            <View style={styles.verticalSleeperLabel}>{renderLabel()}</View>
+          </View>
+        ) : isSleeper ? (
+          <View
+            style={[
+              styles.sleeperShell,
+              {
+                width: iconWidth,
+                height: iconHeight,
+                backgroundColor: theme.bodyFill,
+                borderColor: theme.strokeColor,
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.sleeperPillow,
+                { backgroundColor: theme.pillowFill },
+              ]}
+            />
+            <View style={styles.sleeperLabelCenter}>{renderLabel()}</View>
+          </View>
+        ) : (
+          <View style={[styles.seaterShellRow, { width: iconWidth, height: iconHeight }]}>
+            <View
+              style={[
+                styles.seaterArmrest,
+                styles.armrestLeft,
+                { backgroundColor: theme.bodyFill, borderColor: theme.strokeColor },
+              ]}
+            />
+            <View
+              style={[
+                styles.seaterArmrest,
+                styles.armrestRight,
+                { backgroundColor: theme.bodyFill, borderColor: theme.strokeColor },
+              ]}
+            />
+            <View
+              style={[
+                styles.seaterCushion,
                 {
-                  width: genderIconSize,
-                  height: genderIconSize,
-                  tintColor: genderIconColor,
+                  width: Math.max(20, iconWidth - 5),
+                  height: iconHeight,
+                  backgroundColor: theme.bodyFill,
+                  borderColor: theme.strokeColor,
                 },
               ]}
-              resizeMode="contain"
-            />
+            >
+              <View style={styles.seaterLabelArea}>{renderLabel()}</View>
+              <View
+                style={[
+                  styles.seaterBolster,
+                  { backgroundColor: theme.pillowFill },
+                ]}
+              />
+            </View>
+          </View>
+        )}
+
+        <View style={styles.priceBand}>
+          {!isBooked && Boolean(formattedPrice) ? (
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.72}
+              style={[
+                styles.priceText,
+                { color: theme.priceColor },
+                isSelected && styles.priceTextSelected,
+              ]}
+            >
+              {formattedPrice}
+            </Text>
           ) : null}
         </View>
-
-        {/* Bottom Indicator Strip */}
-        <View
-          style={[
-            styles.bottomStrip,
-            {
-              backgroundColor: theme.bottomStripColor || theme.stripColor,
-              height: theme.bottomStripColor ? (isSleeper ? 5 : 3.5) : undefined,
-            },
-          ]}
-        />
       </Pressable>
-    </Animated.View>
+    </View>
   );
 };
 
@@ -234,37 +258,112 @@ export default memo(SeatItem);
 const styles = StyleSheet.create({
   absoluteContainer: {
     position: "absolute",
+    zIndex: 4,
   },
-  seatCard: {
-    flex: 1,
-    borderRadius: 7,
-    borderWidth: 1,
-    justifyContent: "space-between",
-    alignItems: "center",
-    overflow: "hidden",
-  },
-  pillow: {
-    width: "70%",
-    borderBottomLeftRadius: 2,
-    borderBottomRightRadius: 2,
-  },
-  contentStack: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    paddingHorizontal: 1.5,
-    paddingVertical: 1,
-  },
-  genderIcon: {
-    alignSelf: "center",
-    maxWidth: "100%",
-    maxHeight: "100%",
-  },
-  bottomStrip: {
+  pressableSlot: {
     width: "100%",
-    height: 2.8,
+    height: "100%",
+    alignItems: "center",
+    justifyContent: "flex-start",
+  },
+  pressedSeat: {
+    transform: [{ scale: 0.94 }],
   },
   filteredOut: {
-    opacity: 0.25,
+    opacity: 0.22,
+  },
+  seaterShellRow: {
+    alignItems: "center",
+    justifyContent: "center",
+    position: "relative",
+  },
+  seaterArmrest: {
+    position: "absolute",
+    bottom: 2,
+    width: 4,
+    height: "52%",
+    borderRadius: 2,
+    borderWidth: 1.2,
+    zIndex: 2,
+  },
+  armrestLeft: {
+    left: 0,
+  },
+  armrestRight: {
+    right: 0,
+  },
+  seaterCushion: {
+    borderRadius: 6,
+    borderWidth: 1.4,
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingTop: 2,
+    paddingBottom: 3,
+    paddingHorizontal: 3,
+    overflow: "hidden",
+  },
+  seaterLabelArea: {
+    flex: 1,
+    width: "100%",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  seaterBolster: {
+    width: "76%",
+    height: 4,
+    borderRadius: 2,
+  },
+  sleeperShell: {
+    borderRadius: 6,
+    borderWidth: 1.4,
+    paddingTop: 4,
+    paddingBottom: 4,
+    paddingHorizontal: 4,
+    alignItems: "center",
+    justifyContent: "space-between",
+    overflow: "hidden",
+  },
+  sleeperPillow: {
+    width: "66%",
+    height: 5.5,
+    borderRadius: 3,
+  },
+  sleeperLabelCenter: {
+    flex: 1,
+    width: "100%",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingBottom: 4,
+  },
+  verticalSleeperPillow: {
+    width: 6,
+    height: "66%",
+    borderRadius: 3,
+  },
+  verticalSleeperLabel: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  seatCodeText: {
+    fontWeight: "600",
+    textAlign: "center",
+    includeFontPadding: false,
+  },
+  priceBand: {
+    height: SEAT_PRICE_BAND_HEIGHT,
+    width: "100%",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  priceText: {
+    fontSize: 8.5,
+    fontWeight: "600",
+    lineHeight: 10,
+    textAlign: "center",
+    includeFontPadding: false,
+  },
+  priceTextSelected: {
+    fontWeight: "700",
   },
 });

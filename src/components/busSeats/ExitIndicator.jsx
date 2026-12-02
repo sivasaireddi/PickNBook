@@ -1,47 +1,72 @@
-import React, { memo, useEffect } from "react";
+import React, { memo } from "react";
 import { StyleSheet, Text, View } from "react-native";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
+import { BUS_SEAT_COLORS } from "../../theme/busSeatTheme";
 
-const ExitIndicator = ({ type, seatName, deck, row, column, width, height, left, top, containerHeight, anchor }) => {
+const ExitIndicator = ({
+  type,
+  width = 48,
+  height = 24,
+  left = 0,
+  top = 0,
+  isRearExit = false,
+}) => {
   const isEmergencyExit = String(type).toUpperCase() === "BACK_EXIT";
+  const isNarrow = width < 44;
+  const pillW = isEmergencyExit ? 92 : isNarrow ? 44 : 62;
+  const centeredLeft = Math.max(2, left + width / 2 - pillW / 2);
 
-  useEffect(() => {
-    if (typeof __DEV__ !== "undefined" && __DEV__) {
-      console.log("[BusFlow] EXIT RENDER POSITION:", {
-        type,
-        seatName,
-        deck,
-        calculatedPosition: { left, top, width, height },
-        anchor,
-        row,
-        column,
-      });
-    }
-  }, [anchor, column, deck, height, left, row, seatName, top, type, width]);
+  if (isEmergencyExit) {
+    return (
+      <View
+        pointerEvents="none"
+        style={[
+          styles.positioned,
+          {
+            left: centeredLeft,
+            top: isRearExit ? top + 2 : top,
+            width: pillW,
+            height: Math.max(22, height),
+          },
+        ]}
+      >
+        <View style={[styles.badge, styles.emergencyBadge]}>
+          <MaterialCommunityIcons
+            name="exit-run"
+            size={11}
+            color={BUS_SEAT_COLORS.emergencyExitText}
+          />
+          <Text numberOfLines={1} style={styles.emergencyText}>
+            Emergency Exit
+          </Text>
+        </View>
+      </View>
+    );
+  }
 
   return (
-    <View style={[styles.positioned, { left, top, width, height }]} pointerEvents="none">
-      {isEmergencyExit ? (
-        <View
-          style={[
-            styles.emergencyCallout,
-            {
-              top: Math.max(height + 2, containerHeight - top - 24),
-            },
-          ]}
-        >
-          <Text style={styles.downArrow}>{"\u2193"}</Text>
-          <Text style={styles.emergencyText} numberOfLines={1}>
-            emergency exit
-          </Text>
-        </View>
-      ) : (
-        <View style={styles.exitLabel}>
-          <Text style={styles.exitText} numberOfLines={1}>
-            ROOF EXIT
-          </Text>
-          <Text style={styles.arrow}>{"\u2192"}</Text>
-        </View>
-      )}
+    <View
+      pointerEvents="none"
+      style={[
+        styles.positioned,
+        {
+          left: centeredLeft,
+          top,
+          width: pillW,
+          height: Math.max(22, height),
+        },
+      ]}
+    >
+      <View style={[styles.badge, styles.roofBadge]}>
+        <MaterialCommunityIcons
+          name="arrow-left-right"
+          size={10}
+          color={BUS_SEAT_COLORS.roofExitText}
+        />
+        <Text numberOfLines={1} style={styles.roofText}>
+          {isNarrow ? "Roof" : "Roof Exit"}
+        </Text>
+      </View>
     </View>
   );
 };
@@ -53,48 +78,35 @@ const styles = StyleSheet.create({
     position: "absolute",
     justifyContent: "center",
     alignItems: "center",
-    zIndex: 2,
+    zIndex: 6,
   },
-  exitLabel: {
-    width: 78,
+  badge: {
+    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: 1,
   },
-  emergencyCallout: {
-    position: "absolute",
-    left: -16,
-    width: 110,
-    alignItems: "center",
-    justifyContent: "flex-start",
+  emergencyBadge: {
+    backgroundColor: BUS_SEAT_COLORS.emergencyExitBg,
+    borderColor: BUS_SEAT_COLORS.emergencyExitBorder,
   },
-  downArrow: {
-    color: "#000000",
-    fontSize: 32,
-    lineHeight: 28,
-    fontWeight: "700",
+  roofBadge: {
+    backgroundColor: BUS_SEAT_COLORS.roofExitBg,
+    borderColor: BUS_SEAT_COLORS.roofExitBorder,
   },
   emergencyText: {
-    color: "#111111",
-    fontSize: 12,
-    lineHeight: 16,
+    color: BUS_SEAT_COLORS.emergencyExitText,
+    fontSize: 9,
     fontWeight: "700",
     includeFontPadding: false,
   },
-  exitText: {
-    color: "#475569",
-    fontSize: 10,
-    lineHeight: 12,
-    fontWeight: "600",
-    letterSpacing: 0.1,
-    flexShrink: 0,
+  roofText: {
+    color: BUS_SEAT_COLORS.roofExitText,
+    fontSize: 9,
+    fontWeight: "700",
     includeFontPadding: false,
-  },
-  arrow: {
-    color: "#E53935",
-    fontSize: 19,
-    lineHeight: 20,
-    fontWeight: "600",
-    alignSelf: "center",
-    marginTop: 1,
   },
 });

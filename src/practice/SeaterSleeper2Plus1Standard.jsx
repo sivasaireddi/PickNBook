@@ -10,7 +10,9 @@ import {
   ActivityIndicator,
   Alert,
   Modal,
+  Platform,
   Pressable,
+  StatusBar,
   StyleSheet,
   Text,
   View,
@@ -19,14 +21,6 @@ import {
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import Animated, {
-  useSharedValue,
-  useAnimatedStyle,
-  withTiming,
-  withSpring,
-  withDelay,
-  Easing,
-} from "react-native-reanimated";
 
 import {
   fetchSeatLayout,
@@ -35,12 +29,13 @@ import {
 
 import { BUS_SEAT_COLORS, BUS_SEAT_SHADOWS } from "../theme/busSeatTheme";
 import SeatLegend from "../components/busSeats/SeatLegend";
-import SeatItem from "../components/busSeats/SeatItem";
+import SeatItem, { SEAT_PRICE_BAND_HEIGHT } from "../components/busSeats/SeatItem";
 import ExitIndicator from "../components/busSeats/ExitIndicator";
-import DriverIndicator from "../components/busSeats/DriverIndicator";
+import DeckHeader from "../components/busSeats/DeckHeader";
 import SeatBottomSheet from "../components/busSeats/SeatBottomSheet";
 import SeatLayoutHeader from "../components/busSeats/SeatLayoutHeader";
 import SeatPriceFilters from "../components/busSeats/SeatPriceFilters";
+import { normalizeDeckSeats } from "../utils/busSeatGrid";
 import {
   BUS_SEAT_SET_CHANGE,
   classifyBusSeatSetChange,
@@ -131,14 +126,45 @@ const buildDeckData = (layout) => {
     return acc;
   }, {});
 
-  return Object.entries(grouped)
-    .map(([deckKey, definitions], index) => ({
-      key: `${deckKey.toLowerCase()}-${index}`,
-      title: deckKey === "UPPER" ? "Upper" : "Lower",
-      isLower: deckKey !== "UPPER",
-      definitions,
-      aisleAfterGridRow: definitions[0]?.aisleAfterGridRow ?? layout?.aisleAfterGridRow ?? -1,
-    }))
+  const entries = Object.entries(grouped);
+  const isDualDeck = entries.length > 1;
+
+  return entries
+    .map(([deckKey, definitions], index) => {
+      const explicitMeta =
+        deckKey === "UPPER" ? layout?.deckMeta?.upper : layout?.deckMeta?.lower;
+      const needsNormalization =
+        !explicitMeta ||
+        definitions.some(
+          (item) =>
+            item.laneIndex === undefined || item.trackIndex === undefined,
+        );
+      const normalizedDeck = needsNormalization
+        ? normalizeDeckSeats(definitions, deckKey)
+        : null;
+
+      const resolvedDefs = normalizedDeck
+        ? normalizedDeck.allItems
+        : definitions;
+      const resolvedMeta = normalizedDeck ? normalizedDeck.meta : explicitMeta;
+
+      return {
+        key: `${deckKey.toLowerCase()}-${index}`,
+        title: isDualDeck
+          ? deckKey === "UPPER"
+            ? "UPPER DECK"
+            : "LOWER DECK"
+          : "BUS LAYOUT",
+        isLower: deckKey !== "UPPER",
+        definitions: resolvedDefs,
+        meta: resolvedMeta,
+        aisleAfterGridRow:
+          resolvedMeta?.aisleAfterGridRow ??
+          resolvedDefs[0]?.aisleAfterGridRow ??
+          layout?.aisleAfterGridRow ??
+          -1,
+      };
+    })
     .sort((a, b) => (a.isLower === b.isLower ? 0 : a.isLower ? -1 : 1));
 };
 
@@ -163,209 +189,114 @@ const buildSubtitleFromRoute = (route) => {
 
 
 
-/* ── Deck Header Component ── */
-const CompactDeckHeader = memo(({ title, isLower }) => (
-  <View style={styles.deckHeader}>
-    <Text style={styles.deckTitle}>{title}</Text>
-    {isLower && <DriverIndicator inline style={{ marginLeft: 4 }} />}
-  </View>
-));
-
 /* ── Dynamic Symmetrical Deck Container Card ── */
 const DeckCardContainer = memo(
   ({
     deck,
     onPressSeat,
-    seatMap,
     selectedSeatSet,
     selectedPrice,
     layoutPrice,
-    availableCanvasHeight,
     availableCanvasWidth,
-    showDeckHeader = false,
+    isSingleDeckView = false,
   }) => {
-    const seats = deck.definitions;
-
-    const { maxGridRow, maxGridCol, hasAisle, aisleAfterRow, columnMap } = useMemo(() => {
-      let mr = 0;
-      let mc = 0;
-      seats.forEach((s) => {
-        const gr = s.gridRow ?? 0;
-        if (!s.isRearRow && gr > mr) mr = gr;
-        const gc = Number(s.gridCol ?? s.row ?? s.column ?? 0);
-        const span = isHorizontalSleeper(s) ? 2 : 1;
-        if (gc + span - 1 > mc) mc = gc + span - 1;
-      });
-
-      const uniqueGridRows = [...new Set(seats.filter(s => !s.isRearRow).map((s) => s.gridRow ?? 0))].sort((a, b) => a - b);
-      const cMap = new Map();
-      uniqueGridRows.forEach((rawRow, idx) => cMap.set(rawRow, idx));
-
-      let aisleDetected = true;
-      let aisleRow = deck.aisleAfterGridRow ?? 1;
-
-      return {
-        maxGridRow: Math.max(3, mr),
-        maxGridCol: mc,
-        hasAisle: aisleDetected,
-        aisleAfterRow: aisleRow < 0 ? 1 : aisleRow,
-        columnMap: cMap,
-      };
-    }, [seats, deck.aisleAfterGridRow]);
-
-    const maxMappedCol = useMemo(() => {
-      let m = 0;
-      seats.forEach((s) => {
-        if (!s.isRearRow) {
-          const rawGridRow = s.gridRow ?? 0;
-          const mappedCol = columnMap.get(rawGridRow) ?? rawGridRow;
-          if (mappedCol > m) m = mappedCol;
-        }
-      });
-      // A 2+1 deck has three lanes. Keeping a fourth forced lane leaves a
-      // large unused strip on the right side of both deck cards.
-      return Math.max(2, m);
-    }, [seats, columnMap]);
-
-    const totalCols = maxMappedCol + 1;
-    const totalRows = maxGridCol + 1;
-    const passengerSeats = seats.filter((seat) => !seat.isSpecial);
-    const isSeaterOnlyDeck =
-      passengerSeats.length > 0 &&
-      passengerSeats.every((seat) => !isHorizontalSleeper(seat));
-
-    // Responsive Dimension Calculations
-    const CARD_PADDING = 8;
-    const AISLE_W = 16;
-    const CELL_GAP = isSeaterOnlyDeck ? 6 : 4;
-    const ROW_GAP = isSeaterOnlyDeck ? 10 : 5;
-    const seatCanvasTop = 18;
-
-    // Keep the original seat scale while allowing a 2+1 deck to use only
-    // three lanes. Otherwise the three lanes expand to fill the old width.
-    const sizingCols = Math.max(totalCols, 4);
-    const rawCellW = (availableCanvasWidth - CARD_PADDING * 2 - (hasAisle && sizingCols > 1 ? AISLE_W : 0)) / sizingCols;
-    // Keep mixed seater/sleeper decks on their established responsive width.
-    // Pure-seater decks use the proven compact Seater geometry instead of
-    // stretching each seat to consume all available card width.
-    const seaterOnlyWidth = Math.min(38, Math.max(28, rawCellW - CELL_GAP));
-    const cellW = isSeaterOnlyDeck
-      ? seaterOnlyWidth + CELL_GAP
-      : Math.max(28, rawCellW);
-
-    const gridTotalW = cellW * totalCols + (hasAisle && totalCols > 1 ? AISLE_W : 0);
-    const offsetX = Math.max(0, (availableCanvasWidth - CARD_PADDING * 2 - gridTotalW) / 2);
-
-    // Match the dedicated Seater component's 38:40 seat ratio and spacing on
-    // pure-seater decks. Preserve the existing mixed-layout vertical rhythm.
-    const SEATER_W_DYN = isSeaterOnlyDeck
-      ? seaterOnlyWidth
-      : cellW - CELL_GAP;
-    const SEATER_H_DYN = isSeaterOnlyDeck
-      ? Math.round(SEATER_W_DYN * (40 / 38))
-      : 27;
-    const cellH = isSeaterOnlyDeck ? SEATER_H_DYN + ROW_GAP : 32;
-    const SLEEPER_W_DYN = SEATER_W_DYN;
-    const SLEEPER_H_DYN = SEATER_H_DYN * 2 + ROW_GAP;
-
-    // Lower-deck sleepers occupy two physical vertical slots. Resolve the
-    // required top per lane first, then share the greatest top for every
-    // physical row so seats across the same row stay horizontally aligned.
-    const lowerRowTopMap = useMemo(() => {
-      if (!deck.isLower) return null;
-
-      const laneRows = new Map();
-      // Exits are part of the physical lane layout. Include them while
-      // resolving lower-deck tops so sleepers are placed below the roof exit
-      // instead of being allowed to occupy the same vertical space.
-      seats.forEach((seat) => {
-        const lane = columnMap.get(seat.gridRow ?? 0) ?? seat.gridRow ?? 0;
-        const row = Number(seat.gridCol ?? seat.row ?? 0);
-        if (!laneRows.has(lane)) laneRows.set(lane, []);
-        laneRows.get(lane).push({ seat, row });
-      });
-
-      const laneTops = new Map();
-      const rowTops = new Map();
-      laneRows.forEach((laneSeats) => {
-        let previousBottom = -Infinity;
-        laneSeats.sort((a, b) => a.row - b.row).forEach(({ seat, row }) => {
-          if (seat.isSpecial) {
-            previousBottom = Math.max(previousBottom, row * cellH + cellH);
-            return;
-          }
-          const height = isHorizontalSleeper(seat) ? SLEEPER_H_DYN : SEATER_H_DYN;
-          const top = Math.max(row * cellH, previousBottom + ROW_GAP);
-          laneTops.set(seat.seatCode, { row, top });
-          rowTops.set(row, Math.max(rowTops.get(row) ?? 0, top));
-          previousBottom = top + height;
-        });
-      });
-
-      const tops = new Map();
-      laneTops.forEach(({ row }, seatCode) => {
-        tops.set(seatCode, rowTops.get(row) ?? row * cellH);
-      });
-      return tops;
-    }, [deck.isLower, seats, columnMap, cellH, ROW_GAP, SEATER_H_DYN, SLEEPER_H_DYN]);
-
-    const getSeatTop = useCallback(
-      (seat, gridC) => lowerRowTopMap?.get(seat.seatCode) ?? gridC * cellH,
-      [lowerRowTopMap, cellH],
+    const seats = deck.definitions || [];
+    const meta = deck.meta || {};
+    const passengerSeats = useMemo(
+      () => seats.filter((s) => !s.isSpecial && !s.isExit),
+      [seats],
+    );
+    const exits = useMemo(
+      () => seats.filter((s) => Boolean(s.isExit)),
+      [seats],
     );
 
-    const actualCanvasHeight = useMemo(() => {
-      let bottom = cellH * totalRows;
-      seats.filter((seat) => !seat.isSpecial).forEach((seat) => {
-        const gridC = Number(seat.gridCol ?? seat.row ?? 0);
-        const height = isHorizontalSleeper(seat) ? SLEEPER_H_DYN : SEATER_H_DYN;
-        bottom = Math.max(bottom, getSeatTop(seat, gridC) + height);
-      });
-      return bottom;
-    }, [cellH, totalRows, seats, SLEEPER_H_DYN, SEATER_H_DYN, getSeatTop]);
+    const totalCols = Math.max(1, Number(meta.totalLanes) || 3);
+    const totalTracks = Math.max(1, Number(meta.totalTracks) || 1);
+    const aisleAfterLanes = Array.isArray(meta.aisleAfterLanes)
+      ? meta.aisleAfterLanes
+      : [];
+    const aisleSet = useMemo(() => new Set(aisleAfterLanes), [aisleAfterLanes]);
+    const aisleCount = aisleAfterLanes.length;
 
-    const getGridLeft = useCallback((seat, itemWidth) => {
-      const isRear = Boolean(seat.isRearRow || (Number(seat.gridCol ?? seat.row ?? 0) === totalRows - 1 && seat.gridRow === 4));
-      if (isRear) {
-        const rearStep = (gridTotalW - itemWidth) / 4;
-        const rearColIndex = Math.min(4, Math.max(0, seat.gridRow ?? seat.normalizedColumn ?? 0));
-        return offsetX + rearColIndex * rearStep;
-      }
+    const CARD_INNER_PAD = isSingleDeckView ? 12 : 10;
+    const COL_GAP = isSingleDeckView ? 5 : 4;
+    const TRACK_GAP = 4;
+    const AISLE_GAP = isSingleDeckView ? 14 : 10;
+    const CANVAS_TOP_PAD = 10;
 
-      const rawGridRow = seat.gridRow ?? 0;
-      const mappedCol = columnMap.get(rawGridRow) ?? rawGridRow;
-      const effectiveCol = Math.max(0, Math.min(mappedCol, totalCols - 1));
-      const aisleOff = hasAisle && effectiveCol > aisleAfterRow ? AISLE_W : 0;
-      return offsetX + effectiveCol * cellW + aisleOff;
-    }, [aisleAfterRow, cellW, columnMap, gridTotalW, hasAisle, offsetX, totalCols, totalRows]);
+    const usableWidth = Math.max(
+      100,
+      availableCanvasWidth - CARD_INNER_PAD * 2,
+    );
+    const rawSlotW =
+      (usableWidth -
+        AISLE_GAP * aisleCount -
+        COL_GAP * Math.max(0, totalCols - 1)) /
+      totalCols;
+    // Keep seat proportions sleek and consistent across Both, Lower, Upper, and 2+2 views
+    const maxSlotW = isSingleDeckView ? 39 : 36;
+    const slotW = Math.max(28, Math.min(maxSlotW, rawSlotW));
 
-    const deckOpacity = useSharedValue(0);
-    const deckTranslateY = useSharedValue(8);
-    const seatsOpacity = useSharedValue(0);
+    const gridTotalW =
+      slotW * totalCols +
+      COL_GAP * Math.max(0, totalCols - 1) +
+      AISLE_GAP * aisleCount;
+    const resolvedCardWidth = Math.min(
+      availableCanvasWidth,
+      Math.max(isSingleDeckView ? 168 : 136, gridTotalW + CARD_INNER_PAD * 2),
+    );
+    const offsetX = Math.max(
+      CARD_INNER_PAD,
+      (resolvedCardWidth - gridTotalW) / 2,
+    );
 
-    useEffect(() => {
-      deckOpacity.value = withTiming(1, { duration: 250 });
-      deckTranslateY.value = withTiming(0, { duration: 250 });
-      seatsOpacity.value = withDelay(120, withTiming(1, { duration: 250 }));
-    }, []);
+    const baseSeaterIconH = isSingleDeckView ? 30 : 28;
+    const unitSlotH = baseSeaterIconH + SEAT_PRICE_BAND_HEIGHT;
+    const trackStepH = unitSlotH + TRACK_GAP;
 
-    const deckAnimatedStyle = useAnimatedStyle(() => ({
-      opacity: deckOpacity.value,
-      transform: [{ translateY: deckTranslateY.value }],
-    }));
+    const getLaneLeft = useCallback(
+      (laneIdx) => {
+        const clampedLane = Math.max(0, Math.min(totalCols - 1, laneIdx));
+        let aislesBefore = 0;
+        aisleSet.forEach((afterLane) => {
+          if (clampedLane > afterLane) aislesBefore += 1;
+        });
+        return (
+          offsetX +
+          clampedLane * (slotW + COL_GAP) +
+          aislesBefore * AISLE_GAP
+        );
+      },
+      [AISLE_GAP, COL_GAP, aisleSet, offsetX, slotW, totalCols],
+    );
 
-    const seatsAnimatedStyle = useAnimatedStyle(() => ({
-      opacity: seatsOpacity.value,
-    }));
+    const getSpanWidth = useCallback(
+      (spanCols = 1) => {
+        if (spanCols <= 1) return slotW;
+        return slotW * spanCols + COL_GAP * (spanCols - 1);
+      },
+      [COL_GAP, slotW],
+    );
+
+    const hasRearExit = exits.some((e) => e.isRearExit);
+    const canvasBottomPad = hasRearExit ? 30 : 12;
+    const actualCanvasHeight =
+      totalTracks * trackStepH - TRACK_GAP + CANVAS_TOP_PAD + canvasBottomPad;
 
     return (
-      <Animated.View style={[styles.deckCard, { width: availableCanvasWidth }, BUS_SEAT_SHADOWS.soft, deckAnimatedStyle]}>
-        {showDeckHeader && <CompactDeckHeader title={deck.title} isLower={deck.isLower} />}
-        <View style={styles.cabinDivider} />
-        <Animated.View style={[styles.deckCanvasWrapper, { height: actualCanvasHeight + seatCanvasTop }, seatsAnimatedStyle]}>
-          {seats.map((seat) => {
-            if (seat.isSpecial) return null;
+      <View
+        style={[
+          styles.deckCard,
+          { width: resolvedCardWidth },
+          BUS_SEAT_SHADOWS.card,
+        ]}
+      >
+        <View style={styles.windshieldBar} />
+        <DeckHeader title={deck.title} showDriver={deck.isLower} />
 
+        <View style={[styles.deckCanvasWrapper, { height: actualCanvasHeight }]}>
+          {passengerSeats.map((seat) => {
             const isSelected = selectedSeatSet.has(seat.seatCode);
             const seatPrice = getSeatPrice(seat, layoutPrice);
             const isFilteredOut =
@@ -374,19 +305,22 @@ const DeckCardContainer = memo(
               !seat.isBooked &&
               !isSelected;
 
-            const gridC = Number(seat.gridCol ?? seat.row ?? 0);
-            const isH = isHorizontalSleeper(seat);
-            const seatWidthMult = Number(seat.width ?? seat.Width ?? 1);
+            const laneIndex = seat.laneIndex ?? seat.gridRow ?? 0;
+            const trackIndex = seat.trackIndex ?? seat.gridCol ?? 0;
+            const laneSpan = Math.max(1, Number(seat.laneSpan) || 1);
+            const trackSpan = Math.max(
+              1,
+              Number(seat.trackSpan) || (isHorizontalSleeper(seat) ? 2 : 1),
+            );
+            const isSleeper = Boolean(
+              seat.isSleeper || isHorizontalSleeper(seat),
+            );
+            const isVerticalSleeper = Boolean(seat.isVerticalSleeper);
 
-            const baseW = isH ? SLEEPER_W_DYN : SEATER_W_DYN;
-            const seatW = seatWidthMult > 1
-              ? baseW * seatWidthMult + CELL_GAP * (seatWidthMult - 1)
-              : baseW;
-            const renderedHeight = isH ? SLEEPER_H_DYN : SEATER_H_DYN;
-
-            const left = getGridLeft(seat, seatW);
-
-            const top = seatCanvasTop + getSeatTop(seat, gridC);
+            const seatW = getSpanWidth(laneSpan);
+            const seatH = trackSpan * trackStepH - TRACK_GAP;
+            const left = getLaneLeft(laneIndex);
+            const top = CANVAS_TOP_PAD + trackIndex * trackStepH;
 
             return (
               <SeatItem
@@ -397,50 +331,50 @@ const DeckCardContainer = memo(
                 onPressSeat={onPressSeat}
                 layoutPrice={layoutPrice}
                 width={seatW}
-                height={renderedHeight}
+                height={seatH}
                 left={left}
                 top={top}
-                isSleeper={isH}
-                staggerIndex={gridC}
+                isSleeper={isSleeper}
+                isVerticalSleeper={isVerticalSleeper}
+                staggerIndex={trackIndex}
               />
             );
           })}
-          {seats
-            .filter((seat) => seat.isExit && seat.exitType === "BACK_EXIT")
-            .sort(
-              (a, b) =>
-                Number(b.gridCol ?? b.column ?? 0) -
-                Number(a.gridCol ?? a.column ?? 0),
-            )
-            .slice(0, 1)
-            .map((exit) => {
-            // Keep the marker wide enough for the complete label, but anchor
-            // its center to the actual API slot (RowNo/ColumnNo, represented
-            // here by the normalized gridRow/gridCol values).
-            const markerWidth = 78;
-            const gridC = Number(exit.gridCol ?? exit.column ?? 0);
-            const markerLaneLeft = getGridLeft(exit, cellW);
+
+          {exits.map((exit) => {
+            const laneIdx = exit.laneIndex ?? exit.gridRow ?? 0;
+            const trackIdx = exit.trackIndex ?? exit.gridCol ?? 0;
+            const markerTop = exit.isRearExit
+              ? actualCanvasHeight - 26
+              : CANVAS_TOP_PAD + trackIdx * trackStepH + 6;
+
+            let markerLeft = getLaneLeft(laneIdx);
+            if (
+              exit.inAisleAfterLane !== null &&
+              exit.inAisleAfterLane !== undefined
+            ) {
+              const beforeRight = getLaneLeft(exit.inAisleAfterLane) + slotW;
+              const afterLeft = getLaneLeft(exit.inAisleAfterLane + 1);
+              markerLeft = (beforeRight + afterLeft) / 2 - slotW / 2;
+            }
+
             return (
               <ExitIndicator
-                key={`exit-${exit.seatCode}`}
+                key={`exit-${exit.seatCode}-${laneIdx}-${trackIdx}`}
                 type={exit.exitType}
                 seatName={exit.seatName}
-                deck={deck.title}
-                row={exit.row}
-                column={exit.column}
-                anchor={{ gridRow: exit.gridRow, gridCol: exit.gridCol }}
-                width={markerWidth}
-                height={cellH}
-                containerHeight={actualCanvasHeight + seatCanvasTop}
-                left={markerLaneLeft + (cellW - markerWidth) / 2}
-                top={seatCanvasTop + gridC * cellH}
+                width={slotW}
+                height={24}
+                left={markerLeft}
+                top={markerTop}
+                isRearExit={Boolean(exit.isRearExit)}
               />
             );
           })}
-        </Animated.View>
-      </Animated.View>
+        </View>
+      </View>
     );
-  }
+  },
 );
 
 /* ══════════════════════════════════════════════════════════════
@@ -470,6 +404,7 @@ const SeaterSleeper2Plus1Standard = ({ navigation, route }) => {
   const [error, setError] = useState("");
   const [selectedSeats, setSelectedSeats] = useState([]);
   const [selectedPrice, setSelectedPrice] = useState(null);
+  const [deckViewMode, setDeckViewMode] = useState("both");
   const layoutRef = useRef(layout);
 
   const [seatAreaSize, setSeatAreaSize] = useState({ width: 0, height: 0 });
@@ -710,41 +645,94 @@ const SeaterSleeper2Plus1Standard = ({ navigation, route }) => {
   }, [activeOwnHold, bookingAttempt, busId, layout, navigation, ownHeldSeats, refreshingSeatAttempt, route?.params, seatMap, selectedSeats]);
 
   const numDecks = (lowerDeckData ? 1 : 0) + (upperDeckData ? 1 : 0);
-  // Keep both deck cards in the viewport. The deck renderer scales its three
-  // lanes to this width, while the outer seat area still scrolls vertically.
-  const deckGap = 6;
-  const deckOuterPadding = 24;
-  const availableDeckWidth = numDecks === 2
-    ? Math.max(138, (seatAreaSize.width - deckOuterPadding - deckGap) / 2)
-    : Math.min(360, Math.max(0, seatAreaSize.width - 24));
+  const availableCount = useMemo(
+    () =>
+      (effectiveLayout?.seats ?? []).filter(
+        (seat) => !seat?.isSpecial && !seat?.isExit && !seat?.isBooked,
+      ).length,
+    [effectiveLayout],
+  );
+
+  // When a dual-deck bus has 4+ lanes (e.g., 2+2 Lower + Upper sleepers), default to single-deck tab on narrow viewports
+  const hasWideDeck = useMemo(
+    () =>
+      (lowerDeckData?.meta?.totalLanes || 0) >= 4 ||
+      (upperDeckData?.meta?.totalLanes || 0) >= 4,
+    [lowerDeckData, upperDeckData],
+  );
+
+  useEffect(() => {
+    if (numDecks === 2 && hasWideDeck && seatAreaSize.width > 0 && seatAreaSize.width < 390) {
+      setDeckViewMode("lower");
+    } else if (numDecks < 2) {
+      setDeckViewMode("both");
+    }
+  }, [numDecks, hasWideDeck, seatAreaSize.width]);
+
+  const effectiveViewMode = numDecks < 2 ? "both" : deckViewMode;
+  const isSideBySide = numDecks === 2 && effectiveViewMode === "both";
+  const measuredViewportW = seatAreaSize.width > 0 ? seatAreaSize.width : screenWidth;
+  const deckGap = 12;
+  const deckOuterPadding = 32;
+  const availableDeckWidth = isSideBySide
+    ? Math.max(136, Math.min(182, (measuredViewportW - deckOuterPadding - deckGap) / 2))
+    : Math.min(300, Math.max(200, measuredViewportW - 44));
+
+  const visibleLowerDeck =
+    lowerDeckData && (effectiveViewMode === "both" || effectiveViewMode === "lower")
+      ? lowerDeckData
+      : null;
+  const visibleUpperDeck =
+    upperDeckData && (effectiveViewMode === "both" || effectiveViewMode === "upper")
+      ? upperDeckData
+      : null;
+
+  const topSafeInset = Math.max(
+    insets?.top || 0,
+    Platform.OS === "android" ? StatusBar.currentHeight || 0 : 0,
+  );
+  const bottomSafeInset = insets?.bottom || 0;
 
   /* ── Render States ── */
   if (loading && !layout) {
     return (
-      <SafeAreaView style={styles.safeArea} edges={["top", "left", "right", "bottom"]}>
+      <View style={[styles.safeArea, { paddingTop: topSafeInset, paddingBottom: bottomSafeInset }]}>
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <SeatLayoutHeader
+          title={title}
+          subtitle={subtitle}
+          onBackPress={() => navigation?.goBack?.()}
+        />
         <View style={styles.centerContent}>
           <ActivityIndicator size="large" color={BUS_SEAT_COLORS.primaryRed} />
           <Text style={styles.statusText}>Loading seat layout...</Text>
         </View>
-      </SafeAreaView>
+      </View>
     );
   }
 
   if (!layout) {
     return (
-      <SafeAreaView style={styles.safeArea} edges={["top", "left", "right", "bottom"]}>
+      <View style={[styles.safeArea, { paddingTop: topSafeInset, paddingBottom: bottomSafeInset }]}>
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <SeatLayoutHeader
+          title={title}
+          subtitle={subtitle}
+          onBackPress={() => navigation?.goBack?.()}
+        />
         <View style={styles.centerContent}>
           <Text style={styles.statusText}>{error || "Unable to load seat layout."}</Text>
           <Pressable onPress={() => fetchSeats(true)} style={styles.retryButton}>
             <Text style={styles.retryButtonText}>Retry</Text>
           </Pressable>
         </View>
-      </SafeAreaView>
+      </View>
     );
   }
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={["top", "left", "right", "bottom"]}>
+    <View style={[styles.safeArea, { paddingTop: topSafeInset }]}>
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
       <View style={styles.screen}>
         {/* Fixed Top Content (Header, Legend, Filters) */}
         <View style={styles.fixedTopContent}>
@@ -756,54 +744,83 @@ const SeaterSleeper2Plus1Standard = ({ navigation, route }) => {
 
           <SeatLegend />
 
-          <View style={styles.legendDivider} />
-
           <SeatPriceFilters
             priceFilters={priceFilters}
             selectedPrice={selectedPrice}
             onSelectPrice={setSelectedPrice}
+            availableCount={availableCount}
           />
         </View>
 
         {/* Flexible Seat Content Area */}
         <View style={styles.seatContent} onLayout={handleSeatAreaLayout}>
-          {seatAreaSize.height > 0 && (
-            <ScrollView
-              style={{ flex: 1 }}
-              contentContainerStyle={{ paddingVertical: 8, alignItems: "center" }}
-              showsVerticalScrollIndicator={false}
-            >
-              <View style={styles.decksRowContainer}>
-                {lowerDeckData && (
-                  <DeckCardContainer
-                    deck={lowerDeckData}
-                    onPressSeat={handlePressSeat}
-                    seatMap={seatMap}
-                    selectedSeatSet={selectedSeatSet}
-                    selectedPrice={selectedPrice}
-                    layoutPrice={layout?.priceInr}
-                    availableCanvasHeight={seatAreaSize.height}
-                    availableCanvasWidth={availableDeckWidth}
-                    showDeckHeader={numDecks > 1}
-                  />
-                )}
-
-                {upperDeckData && (
-                  <DeckCardContainer
-                    deck={upperDeckData}
-                    onPressSeat={handlePressSeat}
-                    seatMap={seatMap}
-                    selectedSeatSet={selectedSeatSet}
-                    selectedPrice={selectedPrice}
-                    layoutPrice={layout?.priceInr}
-                    availableCanvasHeight={seatAreaSize.height}
-                    availableCanvasWidth={availableDeckWidth}
-                    showDeckHeader={numDecks > 1}
-                  />
-                )}
+          <ScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={styles.scrollContentContainer}
+            showsVerticalScrollIndicator={false}
+          >
+            {numDecks === 2 ? (
+              <View style={styles.deckTabsBar}>
+                {[
+                  { key: "both", label: "Both Decks" },
+                  { key: "lower", label: "Lower" },
+                  { key: "upper", label: "Upper" },
+                ].map((tab) => {
+                  const active = effectiveViewMode === tab.key;
+                  return (
+                    <Pressable
+                      key={tab.key}
+                      onPress={() => setDeckViewMode(tab.key)}
+                      style={[
+                        styles.deckTabPill,
+                        active && styles.deckTabPillActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.deckTabText,
+                          active && styles.deckTabTextActive,
+                        ]}
+                      >
+                        {tab.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
               </View>
-            </ScrollView>
-          )}
+            ) : null}
+
+            <View
+              style={[
+                styles.decksRowContainer,
+                !isSideBySide && styles.decksCenteredContainer,
+              ]}
+            >
+              {visibleLowerDeck && (
+                <DeckCardContainer
+                  deck={visibleLowerDeck}
+                  onPressSeat={handlePressSeat}
+                  selectedSeatSet={selectedSeatSet}
+                  selectedPrice={selectedPrice}
+                  layoutPrice={layout?.priceInr}
+                  availableCanvasWidth={availableDeckWidth}
+                  isSingleDeckView={!isSideBySide}
+                />
+              )}
+
+              {visibleUpperDeck && (
+                <DeckCardContainer
+                  deck={visibleUpperDeck}
+                  onPressSeat={handlePressSeat}
+                  selectedSeatSet={selectedSeatSet}
+                  selectedPrice={selectedPrice}
+                  layoutPrice={layout?.priceInr}
+                  availableCanvasWidth={availableDeckWidth}
+                  isSingleDeckView={!isSideBySide}
+                />
+              )}
+            </View>
+          </ScrollView>
         </View>
 
         {/* Flex Booking Footer */}
@@ -859,7 +876,7 @@ const SeaterSleeper2Plus1Standard = ({ navigation, route }) => {
           </View>
         </Modal>
       </View>
-    </SafeAreaView>
+    </View>
   );
 };
 
@@ -871,26 +888,33 @@ export default SeaterSleeper2Plus1Standard;
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: BUS_SEAT_COLORS.background,
+    backgroundColor: BUS_SEAT_COLORS.cardSurface,
   },
   screen: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: "#E8EDF5",
   },
   fixedTopContent: {
     flexShrink: 0,
+    backgroundColor: BUS_SEAT_COLORS.cardSurface,
   },
   seatContent: {
     flex: 1,
     minHeight: 0,
-    overflow: 'hidden',
+    overflow: "hidden",
+    backgroundColor: "#E8EDF5",
+  },
+  scrollContentContainer: {
+    paddingTop: 12,
+    paddingBottom: 22,
+    alignItems: "center",
   },
   centerContent: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 24,
-    backgroundColor: BUS_SEAT_COLORS.background,
+    backgroundColor: "#E8EDF5",
   },
   statusText: {
     marginTop: 12,
@@ -913,60 +937,65 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: "700",
   },
-  legendDivider: {
-    height: 1,
-    backgroundColor: "#F3F4F6",
-    width: "100%",
+  deckTabsBar: {
+    flexDirection: "row",
+    alignSelf: "center",
+    backgroundColor: BUS_SEAT_COLORS.cardSurface,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    padding: 3,
+    marginBottom: 12,
+    gap: 4,
+  },
+  deckTabPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 5,
+    borderRadius: 16,
+  },
+  deckTabPillActive: {
+    backgroundColor: BUS_SEAT_COLORS.primaryRed,
+  },
+  deckTabText: {
+    fontSize: 11.5,
+    fontWeight: "600",
+    color: BUS_SEAT_COLORS.textSecondary,
+  },
+  deckTabTextActive: {
+    color: "#FFFFFF",
+    fontWeight: "700",
   },
 
   /* ── Responsive Decks Row Container ── */
   decksRowContainer: {
     flexDirection: "row",
-    justifyContent: "flex-start",
+    justifyContent: "center",
     alignItems: "flex-start",
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingTop: 2,
+    gap: 12,
+    paddingHorizontal: 16,
     paddingBottom: 8,
     width: "100%",
   },
-
-  /* ── Deck Card Base Style ── */
-  deckCard: {
-    width: "100%",
-    maxWidth: 350,
-    backgroundColor: "#FFFFFF",
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: "rgba(240, 77, 77, 0.22)",
-    paddingHorizontal: 6,
-    paddingBottom: 6,
-    paddingTop: 4,
-    alignSelf: "center",
-  },
-  deckHeader: {
-    height: 28,
-    flexDirection: "row",
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 6,
-  },
-  deckTitle: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: BUS_SEAT_COLORS.textPrimary,
-  },
-  driverRow: {
-    width: "100%",
-    position: "relative",
+  decksCenteredContainer: {
     justifyContent: "center",
   },
-  cabinDivider: {
-    height: 1,
-    backgroundColor: "#F3F4F6",
-    marginTop: 1,
-    marginBottom: 3,
-    width: "100%",
+
+  /* ── Deck Card Base Style (Bus Coach Silhouette) ── */
+  deckCard: {
+    backgroundColor: BUS_SEAT_COLORS.deckShellBg,
+    borderRadius: 20,
+    borderWidth: 1.5,
+    borderColor: "#CBD5E1",
+    overflow: "hidden",
+  },
+  windshieldBar: {
+    height: 4,
+    width: "42%",
+    alignSelf: "center",
+    marginTop: 6,
+    marginBottom: 2,
+    borderRadius: 2,
+    backgroundColor: "#E2E8F0",
   },
   deckCanvasWrapper: {
     position: "relative",

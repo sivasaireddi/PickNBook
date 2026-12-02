@@ -4,6 +4,9 @@ export const BUS_SEAT_COLORS = {
   // Brand & General Surfaces
   background: "#F8FAFC",
   cardSurface: "#FFFFFF",
+  deckShellBg: "#FFFFFF",
+  deckShellBorder: "#E2E8F0",
+  deckHeaderBg: "#F8FAFC",
   coachFloorBg: "#F1F5F9",
   cabinBg: "#E2E8F0",
   divider: "#E2E8F0",
@@ -11,56 +14,80 @@ export const BUS_SEAT_COLORS = {
   textSecondary: "#64748B",
   textMuted: "#94A3B8",
   borderLight: "#E2E8F0",
-  
-  // Available Seat
+
+  // Available Seat (matches web SeatSelection.css)
   availableBg: "#FFFFFF",
-  availableBorder: "#1F2937",
-  availableStrip: "#D1D5DB",
+  availableBorder: "#CBD5E1",
+  availableStrip: "#F1F5F9",
+  availablePillow: "#F8FAFC",
+  availablePillowBorder: "#CBD5E1",
   availablePriceBg: "#FFFFFF",
-  availablePriceText: "#1F2937",
-  availableText: "#1F2937",
+  availablePriceText: "#334155",
+  availableText: "#475569",
 
   // Female Seat (Available)
-  femaleBg: "#FCE7F3",
+  femaleBg: "#FDF2F8",
   femaleBorder: "#EC4899",
   femaleStrip: "#EC4899",
-  femalePriceBg: "#FCE7F3",
-  femalePriceText: "#9D174D",
-  femaleText: "#9D174D",
+  femalePillow: "#FCE7F3",
+  femalePillowBorder: "#F472B6",
+  femalePriceBg: "#FDF2F8",
+  femalePriceText: "#BE185D",
+  femaleText: "#BE185D",
 
   // Male Seat (Available)
   maleBg: "#EFF6FF",
   maleBorder: "#3B82F6",
   maleStrip: "#3B82F6",
+  malePillow: "#DBEAFE",
+  malePillowBorder: "#60A5FA",
   malePriceBg: "#EFF6FF",
   malePriceText: "#1D4ED8",
   maleText: "#1D4ED8",
 
-  // Booked Seat
-  bookedBg: "#B0B5BD",
-  bookedBorder: "#6B7280",
-  bookedStrip: "#6B7280",
-  bookedText: "#4B5563",
+  // Booked Seat (Neutral)
+  bookedBg: "#D1D5DB",
+  bookedBorder: "#9CA3AF",
+  bookedStrip: "#94A3B8",
+  bookedPillow: "#94A3B8",
+  bookedText: "#6B7280",
 
-  // Female Booked Seat
-  femaleBookedBg: "#B0B5BD",
-  femaleBookedBorder: "#6B7280",
-  femaleBookedStrip: "#DB2777",
-  femaleBookedText: "#4B5563",
-  femaleBookedLegendBorder: "#6B7280",
+  // Female Booked Seat (Grey shell + crisp pink bolster/pillow matching web)
+  femaleBookedBg: "#D1D5DB",
+  femaleBookedBorder: "#9CA3AF",
+  femaleBookedStrip: "#EC4899",
+  femaleBookedPillow: "#EC4899",
+  femaleBookedText: "#EC4899",
+  femaleBookedLegendBorder: "#9CA3AF",
 
-  // Selected Seat
-  selectedBg: "#FFFFFF",
-  selectedBorder: "#16A34A",
-  selectedStrip: "#22C55E",
-  selectedGlow: "#16A34A",
-  selectedPriceBg: "#FFFFFF",
-  selectedPriceText: "#15803D",
-  selectedText: "#15803D",
+  // Male Booked Seat (Grey shell + crisp blue bolster/pillow matching web)
+  maleBookedBg: "#D1D5DB",
+  maleBookedBorder: "#9CA3AF",
+  maleBookedStrip: "#3B82F6",
+  maleBookedPillow: "#3B82F6",
+  maleBookedText: "#3B82F6",
+
+  // Selected Seat (Emerald green matching web #10B981 / #059669)
+  selectedBg: "#10B981",
+  selectedBorder: "#059669",
+  selectedStrip: "#047857",
+  selectedPillow: "#047857",
+  selectedGlow: "#10B981",
+  selectedPriceBg: "#ECFDF5",
+  selectedPriceText: "#059669",
+  selectedText: "#FFFFFF",
+
+  // Exit Badges (matching web Roof Exit / Emergency Exit)
+  roofExitBg: "#EFF6FF",
+  roofExitBorder: "#93C5FD",
+  roofExitText: "#2563EB",
+  emergencyExitBg: "#FFFBEB",
+  emergencyExitBorder: "#FBBF24",
+  emergencyExitText: "#B45309",
 
   // Brand Buttons & Accents
-  primaryRed: "#E53935",
-  primaryRedPressed: "#C62828",
+  primaryRed: "#D7192D",
+  primaryRedPressed: "#B71C1C",
   primaryRedDisabled: "#EF9A9A",
 
   // Women Zone Badge Gradient

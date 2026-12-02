@@ -3,6 +3,7 @@ import Constants from "expo-constants";
 import { getStoredAuthToken } from "../utils/authSession";
 import { API_BASE_URL } from "../constants/config";
 import { getExitType, isSpecialSeatItem } from "../utils/seatExit";
+import { classifySeatGeometry, normalizeDeckSeats } from "../utils/busSeatGrid";
 
 const runtimeEnv = Constants?.expoConfig?.extra || Constants?.manifest?.extra || {};
 let BASE_URL = API_BASE_URL;
@@ -494,34 +495,36 @@ export async function getSeatLayout({ traceId, resultIndex, srdvIndex }) {
         gender = "male";
       }
 
-      let seatType = String(seat.SeatType ?? seat.seatType ?? "Seater");
-      if (seatType === "1") seatType = "Seater";
-      else if (seatType === "2") seatType = "Horizontal Sleeper";
-      else if (seatType === "3") seatType = "Semi-Sleeper";
-
-      const isSleeper =
-        seatType.toUpperCase().includes("SLEEPER") ||
-        seatType.toUpperCase().includes("SL") ||
-        Boolean(seat.isSleeper);
+      const geom = classifySeatGeometry({
+        ...seat,
+        seatCode,
+        isExit,
+        exitType,
+      });
 
       return {
         ...seat,
         seatCode,
         seatName,
-        seatType,
+        seatType: geom.seatType,
+        seatKind: geom.seatKind,
         baseFare,
         externalGst,
         displayFare,
         priceInr,
         isBooked,
         isExit,
-        exitType,
+        exitType: geom.exitType,
+        exitLabel: geom.exitLabel,
         isSpecial,
         row: rawRow,
         column: rawCol,
         gender,
         isUpper,
-        isSleeper,
+        isSleeper: geom.isSleeper,
+        isVerticalSleeper: geom.isVerticalSleeper,
+        trackSpan: geom.trackSpan,
+        laneSpan: geom.laneSpan,
         width: Number(seat.Width ?? seat.width ?? 1),
         height: Number(seat.Height ?? seat.height ?? 1),
       };
@@ -549,208 +552,53 @@ export async function getSeatLayout({ traceId, resultIndex, srdvIndex }) {
       }));
     }
 
-    const decks = [
-      { key: "LOWER", seats: mappedSeats.filter((s) => !s.isUpper) },
-      { key: "UPPER", seats: mappedSeats.filter((s) => s.isUpper) }
+    const lowerRawSeats = mappedSeats.filter((s) => !s.isUpper);
+    const upperRawSeats = mappedSeats.filter((s) => s.isUpper);
+
+    const lowerNormalized = normalizeDeckSeats(lowerRawSeats, "LOWER");
+    const upperNormalized = normalizeDeckSeats(upperRawSeats, "UPPER");
+
+    const normalizedAllSeats = [
+      ...lowerNormalized.allItems,
+      ...upperNormalized.allItems,
     ];
 
-    let maxOverallRows = 0;
-    let maxOverallCols = 0;
-    let globalAisleAfterGridRow = -1;
-    let is2Plus2Detected = false;
+    const maxOverallRows = Math.max(
+      lowerNormalized.meta.totalLanes || 0,
+      upperNormalized.meta.totalLanes || 0,
+    );
+    const maxOverallCols = Math.max(
+      lowerNormalized.meta.totalTracks || 0,
+      upperNormalized.meta.totalTracks || 0,
+    );
 
-    decks.forEach(({ seats: deckSeats }) => {
-      if (deckSeats.length === 0) return;
+    const globalAisleAfterGridRow =
+      lowerNormalized.meta.aisleAfterGridRow !== undefined &&
+      lowerNormalized.meta.aisleAfterGridRow !== -1
+        ? lowerNormalized.meta.aisleAfterGridRow
+        : (upperNormalized.meta.aisleAfterGridRow ?? -1);
 
-      const passengerSeats = deckSeats.filter((s) => !s.isSpecial);
-      const seatsToProcess = passengerSeats.length > 0 ? passengerSeats : deckSeats;
+    const is2Plus2Detected =
+      lowerNormalized.meta.totalLanes >= 4 || upperNormalized.meta.totalLanes >= 4;
 
-      const rowCounts = new Map();
-      seatsToProcess.forEach((s) => {
-        const r = Number(s.row) || 0;
-        rowCounts.set(r, (rowCounts.get(r) || 0) + 1);
-      });
-
-      const uniqueRows = [...rowCounts.keys()].sort((a, b) => a - b);
-
-      const geometrySeats = passengerSeats.length > 0 ? passengerSeats : deckSeats;
-      const uniqueCols = [...new Set(geometrySeats.map((s) => Number(s.column) || 0))].sort((a, b) => a - b);
-      const minGridCol = uniqueCols.length > 0 ? Math.min(...uniqueCols) : 0;
-      const maxGridCol = uniqueCols.length > 0 ? Math.max(...uniqueCols) : 0;
-
-      // Do not compact sparse column values. If sleepers are sent as 0, 2, 4, 6, they need to span 2 rows.
-      // If we compact them to 0, 1, 2, 3, they will overlap in the UI since the UI component draws them with span=2 height.
-      const totalPhysicalRows = maxGridCol - minGridCol + 1;
-
-      // Infer the lane topology from passenger occupancy. Structural records
-      // can otherwise make a 2+1 response look like a four-lane coach.
-      const passengerColumnCounts = new Map();
-      passengerSeats.forEach((seat) => {
-        const column = Number(seat.column) || 0;
-        passengerColumnCounts.set(
-          column,
-          (passengerColumnCounts.get(column) || 0) + 1,
-        );
-      });
-      const maxPassengerSeatsPerColumn = Math.max(
-        0,
-        ...passengerColumnCounts.values(),
-      );
-      const is2Plus2 = maxPassengerSeatsPerColumn >= 4;
-
-      const rowGridMap = new Map();
-      let aisleAfterGridRow = -1;
-
-      if (is2Plus2) {
-        is2Plus2Detected = true;
-        aisleAfterGridRow = 1; // 2 seats left (col 0, 1), AISLE, 2 seats right (col 2, 3)
-
-        deckSeats.forEach((seat) => {
-          const rawRow = Number(seat.row) || 0;
-          const rawCol = Number(seat.column) || 0;
-          const physicalRow = Math.max(0, rawCol - minGridCol);
-
-          const seatsInPhysicalRow = passengerSeats.filter(
-            (candidate) => (Number(candidate.column) || 0) === rawCol,
-          ).length;
-          const isRearColumn =
-            physicalRow === totalPhysicalRows - 1 &&
-            (rawRow === 2 || seatsInPhysicalRow >= 4);
-
-          let normalizedCol = 0;
-          let side = "left";
-
-          if (isRearColumn) {
-            normalizedCol = Math.max(0, Math.min(4, 4 - rawRow));
-            side = "rear";
-          } else if (rawRow >= 4) {
-            normalizedCol = 0;
-            side = "left";
-          } else if (rawRow === 3) {
-            normalizedCol = 1;
-            side = "left";
-          } else if (rawRow === 2) {
-            normalizedCol = 2;
-            side = isRearColumn ? "center" : "left";
-          } else if (rawRow === 1) {
-            normalizedCol = isRearColumn ? 3 : 2;
-            side = "right";
-          } else if (rawRow === 0) {
-            normalizedCol = isRearColumn ? 4 : 3;
-            side = "right";
-          } else {
-            normalizedCol = Math.min(3, Math.max(0, rawRow));
-          }
-
-          seat.normalizedRow = physicalRow;
-          seat.normalizedColumn = normalizedCol;
-          seat.side = side;
-          seat.deck = seat.isUpper ? "upper" : "lower";
-          seat.isRearRow = isRearColumn;
-          seat.gridRow = normalizedCol;
-          seat.gridCol = physicalRow;
-          seat.aisleAfterGridRow = aisleAfterGridRow;
-        });
-
-      } else if (uniqueRows.length === 3) {
-        // Standard 2+1 layout topology:
-        const [rA, rB, rC] = uniqueRows;
-        const gapAB = rB - rA;
-        const gapBC = rC - rB;
-
-        let singleRow = rC;
-        let doublePair = [rA, rB];
-
-        if (gapBC > gapAB) {
-          singleRow = rC;
-          doublePair = [rB, rA];
-        } else if (gapAB > gapBC) {
-          singleRow = rA;
-          doublePair = [rB, rC];
-        } else {
-          const countA = rowCounts.get(rA) || 0;
-          const countC = rowCounts.get(rC) || 0;
-          if (countC < countA) {
-            singleRow = rC;
-            doublePair = [rB, rA];
-          } else {
-            singleRow = rA;
-            doublePair = [rB, rC];
-          }
-        }
-
-        rowGridMap.set(singleRow, 0);
-        rowGridMap.set(doublePair[0], 1);
-        rowGridMap.set(doublePair[1], 2);
-
-        deckSeats.forEach((s) => {
-          const r = Number(s.row) || 0;
-          if (!rowGridMap.has(r)) {
-            if (r > doublePair[0] && r < singleRow) {
-              rowGridMap.set(r, 1);
-            } else if (r > singleRow) {
-              rowGridMap.set(r, 0);
-            } else {
-              rowGridMap.set(r, 2);
-            }
-          }
-        });
-
-        aisleAfterGridRow = 0;
-
-        deckSeats.forEach((seat) => {
-          const rawRow = Number(seat.row) || 0;
-          const rawCol = Number(seat.column) || 0;
-          const physicalRow = Math.max(0, rawCol - minGridCol);
-          const gridRow = rowGridMap.get(rawRow) ?? 0;
-          seat.normalizedRow = physicalRow;
-          seat.normalizedColumn = gridRow;
-          seat.side = gridRow === 0 ? "left" : "right";
-          seat.deck = seat.isUpper ? "upper" : "lower";
-          seat.gridRow = gridRow;
-          seat.gridCol = physicalRow;
-          seat.aisleAfterGridRow = aisleAfterGridRow;
-        });
-
-      } else {
-        uniqueRows.forEach((r, idx) => rowGridMap.set(r, idx));
-        aisleAfterGridRow = Math.floor((uniqueRows.length - 1) / 2);
-
-        deckSeats.forEach((seat) => {
-          const rawRow = Number(seat.row) || 0;
-          const rawCol = Number(seat.column) || 0;
-          const physicalRow = Math.max(0, rawCol - minGridCol);
-          const gridRow = rowGridMap.get(rawRow) ?? 0;
-          seat.normalizedRow = physicalRow;
-          seat.normalizedColumn = gridRow;
-          seat.side = gridRow <= aisleAfterGridRow ? "left" : "right";
-          seat.deck = seat.isUpper ? "upper" : "lower";
-          seat.gridRow = gridRow;
-          seat.gridCol = physicalRow;
-          seat.aisleAfterGridRow = aisleAfterGridRow;
-        });
-      }
-
-      const totalGridCols = totalPhysicalRows;
-      const totalGridRows = is2Plus2 ? 4 : Math.max(3, uniqueRows.length);
-
-      if (totalGridRows > maxOverallRows) maxOverallRows = totalGridRows;
-      if (totalGridCols > maxOverallCols) maxOverallCols = totalGridCols;
-      if (aisleAfterGridRow !== -1 && globalAisleAfterGridRow === -1) globalAisleAfterGridRow = aisleAfterGridRow;
-    });
-
-    const activePassengerSeats = mappedSeats.filter((s) => !s.isSpecial);
-    const layoutTypeStr = is2Plus2Detected ? "2+2 seater coach geometry" : "2+1 vertical coach geometry";
+    const activePassengerSeats = normalizedAllSeats.filter((s) => !s.isSpecial);
+    const layoutTypeStr = is2Plus2Detected
+      ? "2+2 seater coach geometry"
+      : "2+1 vertical coach geometry";
 
     const finalLayout = {
       ...normalizedData,
-      seats: mappedSeats,
+      seats: normalizedAllSeats,
       seatCount: activePassengerSeats.length,
       layoutType: layoutTypeStr,
       variant: is2Plus2Detected ? "2plus2" : "2plus1",
       totalGridRows: maxOverallRows,
       totalGridCols: maxOverallCols,
       aisleAfterGridRow: globalAisleAfterGridRow,
+      deckMeta: {
+        lower: lowerNormalized.meta,
+        upper: upperNormalized.meta,
+      },
     };
 
     busFlowLog("SEAT LAYOUT NORMALIZED", {

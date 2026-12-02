@@ -3,6 +3,7 @@ import React, { useEffect } from "react";
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import StackNavigation from './src/navigation/StackNavigation';
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { SafeAreaProvider, initialWindowMetrics } from "react-native-safe-area-context";
 import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
 
 import { HotelBookingProvider } from "./src/context/HotelBookingContext";
@@ -57,16 +58,18 @@ export default function App() {
   };
 
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-      <BottomSheetModalProvider>
-        <HotelBookingProvider>
-          <NotificationProvider>
-            <NavigationContainer ref={navigationRef} onReady={() => setTimeout(resumeFlightPayment, 2500)}>
-              <StackNavigation />
-            </NavigationContainer>
-          </NotificationProvider>
-        </HotelBookingProvider>
-      </BottomSheetModalProvider>
-    </GestureHandlerRootView>
+    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <BottomSheetModalProvider>
+          <HotelBookingProvider>
+            <NotificationProvider>
+              <NavigationContainer ref={navigationRef} onReady={() => setTimeout(resumeFlightPayment, 2500)}>
+                <StackNavigation />
+              </NavigationContainer>
+            </NotificationProvider>
+          </HotelBookingProvider>
+        </BottomSheetModalProvider>
+      </GestureHandlerRootView>
+    </SafeAreaProvider>
   );
 }
