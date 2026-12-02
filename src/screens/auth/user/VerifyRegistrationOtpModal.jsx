@@ -98,9 +98,14 @@ export default function VerifyRegistrationOtpModal({
       });
 
       // Step 3: Complete User Registration
+      const rawFullName = String(formData.fullName || "").trim().replace(/\s+/g, " ");
+      const splitParts = rawFullName ? rawFullName.split(" ") : [];
+      const firstName = formData.firstName?.trim() || splitParts[0] || "";
+      const lastName = formData.lastName?.trim() || splitParts.slice(1).join(" ") || "";
+
       const registerPayload = await registerUser({
-        firstName: formData.firstName?.trim() || "",
-        lastName: formData.lastName?.trim() || "",
+        firstName,
+        lastName,
         phoneNumber,
         email,
         password: formData.password || "",

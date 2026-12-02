@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { Alert, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { Picker } from "@react-native-picker/picker";
+import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useNavigation } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import { sendRegistrationOtp, format10DigitPhoneNumber } from "../../../services/authService";
@@ -10,53 +9,168 @@ import AuthTextInput from "../../../components/auth/AuthTextInput";
 import AuthPrimaryButton from "../../../components/auth/AuthPrimaryButton";
 import { authTheme } from "../../../components/auth/authStyles";
 
-const COUNTRY_CODE_OPTIONS = [{ value: "+91", label: "+91 India" }];
-const NAME_REGEX = /^[A-Za-z\s]+$/;
-const EMAIL_REGEX = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
+const EMAIL_REGEX =
+  /^[a-zA-Z0-9](?:[a-zA-Z0-9_%+-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9_%+-]*[a-zA-Z0-9])?)*@[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)+$/;
 const PHONE_REGEX = /^[6-9]\d{9}$/;
-const STRONG_PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&#^()_+\-=\[\]{};':"\\|,.<>\/?]).{8,64}$/;
+const STRONG_PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[\W_])[^\s]{8,64}$/;
+
+const EMAIL_TYPO_SUGGESTIONS = {
+  "gail.com": "gmail.com",
+  "gmal.com": "gmail.com",
+  "gamil.com": "gmail.com",
+  "gmial.com": "gmail.com",
+  "gmaill.com": "gmail.com",
+  "gmail.co": "gmail.com",
+  "gmai.com": "gmail.com",
+  "gmil.com": "gmail.com",
+  "gmaii.com": "gmail.com",
+  "g-mail.com": "gmail.com",
+  "yaho.com": "yahoo.com",
+  "yahoo.co": "yahoo.com",
+  "yaho.co": "yahoo.com",
+  "yahoomail.co": "yahoo.com",
+  "hotmai.com": "hotmail.com",
+  "hotmail.co": "hotmail.com",
+  "hotmial.com": "hotmail.com",
+  "outloo.com": "outlook.com",
+  "outlook.co": "outlook.com",
+  "outlok.com": "outlook.com",
+  "iclou.com": "icloud.com",
+  "icloud.co": "icloud.com",
+  "rediffmaill.com": "rediffmail.com",
+};
+
 const KEYBOARD_OFFSETS = {
-  firstName: -210,
-  lastName: -210,
+  fullName: -210,
   mobile: -170,
   email: -130,
-  password: -30,
+  password: -40,
   confirmPassword: 0,
 };
 
+function validateEmailAddress(emailStr) {
+  const trimmed = String(emailStr || "").trim();
+  if (!trimmed) return "Enter an email address.";
+  if (!EMAIL_REGEX.test(trimmed)) return "Enter a valid email address (e.g., name@example.com).";
+
+  const [localPart = "", domain = ""] = trimmed.toLowerCase().split("@");
+  if (trimmed.length > 254 || localPart.length > 64) {
+    return "Enter a valid email address (maximum 64 characters before @).";
+  }
+
+  if (EMAIL_TYPO_SUGGESTIONS[domain]) {
+    const suggested = `${localPart}@${EMAIL_TYPO_SUGGESTIONS[domain]}`;
+    return `Invalid email domain. Did you mean ${EMAIL_TYPO_SUGGESTIONS[domain]}? (${suggested})`;
+  }
+
+  return "";
+}
+
+function splitFullName(rawFullName) {
+  const normalized = String(rawFullName || "").trim().replace(/\s+/g, " ");
+  if (!normalized) return { firstName: "", lastName: "" };
+  const parts = normalized.split(" ");
+  return {
+    firstName: parts[0] || normalized,
+    lastName: parts.slice(1).join(" ") || "",
+  };
+}
+
+function PasswordRequirements({ password }) {
+  if (!password) return null;
+
+  const requirements = [
+    { label: "8-64 characters", valid: password.length >= 8 && password.length <= 64 },
+    { label: "1 uppercase letter", valid: /[A-Z]/.test(password) },
+    { label: "1 lowercase letter", valid: /[a-z]/.test(password) },
+    { label: "1 number", valid: /\d/.test(password) },
+    { label: "1 special character", valid: /[\W_]/.test(password) },
+    { label: "No spaces", valid: !/\s/.test(password) && password.length > 0 },
+  ];
+
+  return (
+    <View style={styles.requirementsCard}>
+      <Text style={styles.requirementsTitle}>Password Requirements:</Text>
+      <View style={styles.requirementsGrid}>
+        {requirements.map((req) => (
+          <View key={req.label} style={styles.requirementItem}>
+            {req.valid ? (
+              <Ionicons name="checkmark" size={13} color="#10B981" />
+            ) : (
+              <View style={styles.requirementDot} />
+            )}
+            <Text style={[styles.requirementText, req.valid && styles.requirementTextValid]}>
+              {req.label}
+            </Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 const validateForm = (form) => {
   const errors = {};
-  if (!form.firstName.trim()) errors.firstName = "First name required";
-  else if (!NAME_REGEX.test(form.firstName.trim())) errors.firstName = "Only letters allowed";
-  if (form.lastName.trim() && !NAME_REGEX.test(form.lastName.trim())) errors.lastName = "Only letters allowed";
-  if (!form.countryCode) errors.countryCode = "Select code";
+  const trimmedName = form.fullName.trim();
+  if (!trimmedName) {
+    errors.fullName = "Enter your full name.";
+  } else if (!/^[A-Za-z.\s'-]+$/.test(trimmedName) || !/[A-Za-z]/.test(trimmedName)) {
+    errors.fullName = "Only letters allowed";
+  }
+
   const cleanMobile = format10DigitPhoneNumber(form.mobile);
-  if (!cleanMobile) errors.mobile = "Mobile number required";
-  else if (!PHONE_REGEX.test(cleanMobile)) errors.mobile = "Must be a 10-digit Indian number starting with 6, 7, 8, or 9";
-  if (!form.email.trim() || !EMAIL_REGEX.test(form.email.trim().toLowerCase())) errors.email = "Invalid email address";
-  if (!form.password) errors.password = "Password is required";
-  else if (form.password.length < 8 || form.password.length > 64) errors.password = "Password must be 8-64 characters long";
-  else if (!STRONG_PASSWORD_REGEX.test(form.password)) errors.password = "Password must contain uppercase, lowercase, number, and special character (@$!%*?&# etc.)";
-  if (form.password !== form.confirmPassword) errors.confirmPassword = "Passwords do not match";
-  if (!form.agree) errors.agree = "You must agree to the Terms & Conditions";
+  if (!cleanMobile) {
+    errors.mobile = "Enter your mobile number.";
+  } else if (!PHONE_REGEX.test(cleanMobile)) {
+    errors.mobile = "Enter a valid 10-digit mobile number starting with 6-9.";
+  }
+
+  const emailError = validateEmailAddress(form.email);
+  if (emailError) {
+    errors.email = emailError;
+  }
+
+  if (!form.password) {
+    errors.password = "Create a password.";
+  } else if (!STRONG_PASSWORD_REGEX.test(form.password)) {
+    errors.password = "Password does not meet all requirements.";
+  }
+
+  if (!form.confirmPassword) {
+    errors.confirmPassword = "Confirm your password.";
+  } else if (form.password !== form.confirmPassword) {
+    errors.confirmPassword = "Passwords do not match.";
+  }
+
   return errors;
 };
 
 export default function CreateAccount() {
   const navigation = useNavigation();
-  const [form, setForm] = useState({ firstName: "", lastName: "", countryCode: "+91", mobile: "", email: "", password: "", confirmPassword: "", channel: "Mobile", agree: false });
+  const [form, setForm] = useState({
+    fullName: "",
+    mobile: "",
+    email: "",
+    password: "",
+    confirmPassword: "",
+  });
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(false);
   const [apiError, setApiError] = useState("");
   const [showOtpModal, setShowOtpModal] = useState(false);
-  const [focusedField, setFocusedField] = useState("firstName");
+  const [focusedField, setFocusedField] = useState("fullName");
+
   const validationErrors = useMemo(() => validateForm(form), [form]);
+  const nameParts = useMemo(() => splitFullName(form.fullName), [form.fullName]);
 
   const handleChange = (name, value) => {
-    setForm((prev) => ({ ...prev, [name]: value }));
-    if (errors[name]) setErrors((prev) => ({ ...prev, [name]: "" }));
+    const nextValue = name === "mobile" ? String(value || "").replace(/\D/g, "").slice(0, 10) : value;
+    setForm((prev) => ({ ...prev, [name]: nextValue }));
+    if (errors[name]) {
+      setErrors((prev) => ({ ...prev, [name]: "" }));
+    }
     setApiError("");
   };
 
@@ -65,94 +179,264 @@ export default function CreateAccount() {
       setErrors(validationErrors);
       return;
     }
+
     setLoading(true);
     setApiError("");
-    const formattedEmail = form.email.trim().toLowerCase();
     const formattedPhone = format10DigitPhoneNumber(form.mobile);
+
     try {
-      await sendRegistrationOtp({ channel: form.channel || "Mobile", phoneNumber: formattedPhone, email: formattedEmail });
+      // Match web registration flow: always send verification OTP via Mobile SMS
+      await sendRegistrationOtp({
+        channel: "Mobile",
+        phoneNumber: formattedPhone,
+      });
       setShowOtpModal(true);
     } catch (err) {
-      const errMsg = err?.message || "";
-      setApiError(errMsg || "Registration failed. Please check your details.");
+      setApiError(err?.message || "Failed to send OTP. Please try again.");
     } finally {
       setLoading(false);
     }
   };
 
-  const goBack = () => navigation.canGoBack() ? navigation.goBack() : navigation.navigate("Login");
+  const goBack = () => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate("Login"));
 
   return (
-    <AuthScreenLayout compact keyboardSafe keyboardVerticalOffset={KEYBOARD_OFFSETS[focusedField]} eyebrow="JOIN THE JOURNEY" title="Create your account" subtitle="One secure profile for bookings, updates, and smoother trips." onBack={goBack}>
-      {!!apiError && <View style={styles.messageBox}><Ionicons name="alert-circle-outline" size={18} color={authTheme.colors.error} /><Text style={styles.messageText}>{apiError}</Text></View>}
+    <AuthScreenLayout
+      compact
+      keyboardSafe
+      keyboardVerticalOffset={KEYBOARD_OFFSETS[focusedField]}
+      eyebrow="JOIN THE JOURNEY"
+      title="Create account"
+      subtitle="Register to enjoy a seamless booking experience."
+      onBack={goBack}
+    >
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        bounces={false}
+        contentContainerStyle={styles.formContent}
+      >
+        {!!apiError && (
+          <View style={styles.messageBox}>
+            <Ionicons name="alert-circle-outline" size={18} color={authTheme.colors.error} />
+            <Text style={styles.messageText}>{apiError}</Text>
+          </View>
+        )}
 
-      <Text style={styles.sectionLabel}>PERSONAL DETAILS</Text>
-      <View style={styles.nameRow}>
-        <AuthTextInput dense label="First name" placeholder="First name" autoCapitalize="words" value={form.firstName} onFocus={() => setFocusedField("firstName")} onChangeText={(v) => handleChange("firstName", v)} error={errors.firstName} containerStyle={styles.nameField} />
-        <AuthTextInput dense label="Last name" placeholder="Last name" autoCapitalize="words" value={form.lastName} onFocus={() => setFocusedField("lastName")} onChangeText={(v) => handleChange("lastName", v)} error={errors.lastName} containerStyle={styles.nameField} />
-      </View>
+        <AuthTextInput
+          dense
+          label="FULL NAME"
+          icon="person-outline"
+          placeholder="Enter your full name"
+          autoCapitalize="words"
+          value={form.fullName}
+          onFocus={() => setFocusedField("fullName")}
+          onChangeText={(v) => handleChange("fullName", v)}
+          error={errors.fullName}
+        />
 
-      <Text style={styles.sectionLabel}>CONTACT & VERIFICATION</Text>
-      <Text style={styles.fieldLabel}>Mobile number</Text>
-      <View style={styles.mobileRow}>
-        <View style={[styles.pickerContainer, errors.countryCode && styles.inputError]}>
-          <Picker selectedValue={form.countryCode} onValueChange={(v) => handleChange("countryCode", v)} style={styles.picker}>
-            {COUNTRY_CODE_OPTIONS.map((c) => <Picker.Item key={c.value} label={c.label} value={c.value} />)}
-          </Picker>
+        <Text style={styles.fieldLabel}>MOBILE NUMBER</Text>
+        <View style={styles.mobileRow}>
+          <View style={styles.countryBadge}>
+            <Text style={styles.countryBadgeText}>IN +91</Text>
+          </View>
+          <View style={styles.mobileField}>
+            <AuthTextInput
+              dense
+              icon="call-outline"
+              placeholder="Enter 10-digit mobile"
+              keyboardType="number-pad"
+              maxLength={10}
+              value={form.mobile}
+              onFocus={() => setFocusedField("mobile")}
+              onChangeText={(v) => handleChange("mobile", v)}
+              error={errors.mobile}
+            />
+          </View>
         </View>
-        <View style={styles.mobileField}><AuthTextInput dense placeholder="10-digit number" keyboardType="number-pad" maxLength={10} value={form.mobile} onFocus={() => setFocusedField("mobile")} onChangeText={(v) => handleChange("mobile", v)} error={errors.mobile} /></View>
-      </View>
-      <AuthTextInput dense label="Email address" icon="mail-outline" placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" autoCorrect={false} value={form.email} onFocus={() => setFocusedField("email")} onChangeText={(v) => handleChange("email", v)} error={errors.email} />
 
-      <Text style={styles.fieldLabel}>Receive verification OTP via</Text>
-      <View style={styles.segmentedControl}>
-        {[{ value: "Mobile", label: "Mobile SMS", icon: "call-outline" }, { value: "Email", label: "Email OTP", icon: "mail-outline" }].map((option) => {
-          const active = form.channel === option.value;
-          return <TouchableOpacity key={option.value} activeOpacity={0.78} style={[styles.segment, active && styles.segmentActive]} onPress={() => handleChange("channel", option.value)} accessibilityRole="radio" accessibilityState={{ checked: active }}><Ionicons name={option.icon} size={17} color={active ? "#FFFFFF" : authTheme.colors.inkSoft} /><Text style={[styles.segmentText, active && styles.segmentTextActive]}>{option.label}</Text></TouchableOpacity>;
-        })}
-      </View>
+        <AuthTextInput
+          dense
+          label="EMAIL ADDRESS"
+          icon="mail-outline"
+          placeholder="Enter your email address"
+          keyboardType="email-address"
+          autoCapitalize="none"
+          autoCorrect={false}
+          value={form.email}
+          onFocus={() => setFocusedField("email")}
+          onChangeText={(v) => handleChange("email", v)}
+          error={errors.email}
+        />
 
-      <Text style={[styles.sectionLabel, styles.securitySection]}>SECURE YOUR ACCOUNT</Text>
-      <AuthTextInput dense label="Password" icon="lock-closed-outline" placeholder="Create a strong password" secureTextEntry={!showPassword} value={form.password} onFocus={() => setFocusedField("password")} onChangeText={(v) => handleChange("password", v)} error={errors.password} rightIcon={showPassword ? "eye-outline" : "eye-off-outline"} onRightPress={() => setShowPassword((visible) => !visible)} />
-      <AuthTextInput dense label="Confirm password" icon="shield-checkmark-outline" placeholder="Repeat your password" secureTextEntry={!showConfirmPassword} value={form.confirmPassword} onFocus={() => setFocusedField("confirmPassword")} onChangeText={(v) => handleChange("confirmPassword", v)} error={errors.confirmPassword} rightIcon={showConfirmPassword ? "eye-outline" : "eye-off-outline"} onRightPress={() => setShowConfirmPassword((visible) => !visible)} />
+        <AuthTextInput
+          dense
+          label="SET PASSWORD"
+          icon="lock-closed-outline"
+          placeholder="Create a strong password"
+          secureTextEntry={!showPassword}
+          value={form.password}
+          onFocus={() => setFocusedField("password")}
+          onChangeText={(v) => handleChange("password", v)}
+          error={errors.password}
+          rightIcon={showPassword ? "eye-outline" : "eye-off-outline"}
+          onRightPress={() => setShowPassword((visible) => !visible)}
+        />
+        <PasswordRequirements password={form.password} />
 
-      <TouchableOpacity activeOpacity={0.78} onPress={() => handleChange("agree", !form.agree)} style={styles.checkboxRow} accessibilityRole="checkbox" accessibilityState={{ checked: form.agree }}>
-        <Ionicons name={form.agree ? "checkbox" : "square-outline"} size={22} color={form.agree ? authTheme.colors.red : authTheme.colors.slate} />
-        <Text style={styles.checkboxLabel}>I agree to Pick&Book <Text style={styles.linkText}>Terms & Privacy Policy</Text></Text>
-      </TouchableOpacity>
-      {!!errors.agree && <Text style={styles.checkboxError}>{errors.agree}</Text>}
-      <AuthPrimaryButton compact title="Create Account" onPress={handleSubmit} loading={loading} />
-      <View style={styles.loginRow}><Text style={styles.loginText}>Already travelling with us?</Text><TouchableOpacity onPress={() => navigation.navigate("Login")} style={styles.loginAction}><Text style={styles.loginLink}>Sign in</Text></TouchableOpacity></View>
+        <AuthTextInput
+          dense
+          label="CONFIRM PASSWORD"
+          icon="lock-closed-outline"
+          placeholder="Re-enter your password"
+          secureTextEntry={!showConfirmPassword}
+          value={form.confirmPassword}
+          onFocus={() => setFocusedField("confirmPassword")}
+          onChangeText={(v) => handleChange("confirmPassword", v)}
+          error={errors.confirmPassword}
+          rightIcon={showConfirmPassword ? "eye-outline" : "eye-off-outline"}
+          onRightPress={() => setShowConfirmPassword((visible) => !visible)}
+        />
 
-      <VerifyRegistrationOtpModal visible={showOtpModal} formData={form} onClose={() => setShowOtpModal(false)} onBackToEdit={() => setShowOtpModal(false)} onSuccess={(msg) => { setShowOtpModal(false); Alert.alert("Success 🎉", msg || "Account verified successfully!", [{ text: "Sign In", onPress: () => navigation.navigate("Login") }]); }} />
+        <AuthPrimaryButton compact title="Send OTP" onPress={handleSubmit} loading={loading} />
+
+        <Text style={styles.termsText}>
+          By continuing you agree to our <Text style={styles.linkText}>Terms &amp; Privacy Policy</Text>
+        </Text>
+
+        <View style={styles.loginRow}>
+          <Text style={styles.loginText}>Already have an account?</Text>
+          <TouchableOpacity onPress={() => navigation.navigate("Login")} style={styles.loginAction}>
+            <Text style={styles.loginLink}>Back to Login</Text>
+          </TouchableOpacity>
+        </View>
+      </ScrollView>
+
+      <VerifyRegistrationOtpModal
+        visible={showOtpModal}
+        formData={{
+          ...form,
+          firstName: nameParts.firstName,
+          lastName: nameParts.lastName,
+          channel: "Mobile",
+        }}
+        onClose={() => setShowOtpModal(false)}
+        onBackToEdit={() => setShowOtpModal(false)}
+        onSuccess={(msg) => {
+          setShowOtpModal(false);
+          Alert.alert("Success", msg || "Registration successful! You can now log in.", [
+            { text: "Sign In", onPress: () => navigation.navigate("Login") },
+          ]);
+        }}
+      />
     </AuthScreenLayout>
   );
 }
 
 const styles = StyleSheet.create({
-  messageBox: { flexDirection: "row", gap: 9, padding: 12, borderRadius: 14, backgroundColor: authTheme.colors.errorSoft, marginBottom: 18 },
-  messageText: { flex: 1, fontFamily: "Inter_500Medium", color: authTheme.colors.error, fontSize: 12.5, lineHeight: 18 },
-  sectionLabel: { fontFamily: "Inter_600SemiBold", fontSize: 9.5, letterSpacing: 1.2, color: authTheme.colors.redDeep, marginBottom: 5 },
-  securitySection: { marginTop: 2 },
-  nameRow: { flexDirection: "row", gap: 8 },
-  nameField: { flex: 1 },
-  fieldLabel: { fontFamily: "Inter_600SemiBold", fontSize: 10.5, color: authTheme.colors.inkSoft, marginBottom: 3 },
+  formContent: { paddingBottom: 2 },
+  messageBox: {
+    flexDirection: "row",
+    gap: 9,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: authTheme.colors.errorSoft,
+    marginBottom: 12,
+  },
+  messageText: {
+    flex: 1,
+    fontFamily: "Inter_500Medium",
+    color: authTheme.colors.error,
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
+  fieldLabel: {
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 10.5,
+    color: authTheme.colors.inkSoft,
+    marginBottom: 3,
+    letterSpacing: 0.15,
+  },
   mobileRow: { flexDirection: "row", gap: 8, alignItems: "flex-start" },
-  pickerContainer: { height: 46, width: 108, borderWidth: 1, borderColor: authTheme.colors.line, borderRadius: 12, backgroundColor: "#F8F8FB", overflow: "hidden", justifyContent: "center" },
-  picker: { height: 46, width: 116, color: authTheme.colors.ink, fontFamily: "Inter_500Medium" },
+  countryBadge: {
+    height: 46,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderColor: authTheme.colors.authBorder,
+    borderRadius: 12,
+    backgroundColor: authTheme.colors.authField,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  countryBadgeText: {
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 13,
+    color: authTheme.colors.ink,
+  },
   mobileField: { flex: 1 },
-  inputError: { borderColor: authTheme.colors.error, backgroundColor: authTheme.colors.errorSoft },
-  segmentedControl: { flexDirection: "row", padding: 3, borderRadius: 13, backgroundColor: "#F1F1F5", marginBottom: 7, gap: 3 },
-  segment: { flex: 1, height: 38, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, borderRadius: 10 },
-  segmentActive: { backgroundColor: authTheme.colors.redDeep },
-  segmentText: { fontFamily: "Inter_600SemiBold", color: authTheme.colors.inkSoft, fontSize: 12.5 },
-  segmentTextActive: { color: "#FFFFFF" },
-  checkboxRow: { flexDirection: "row", alignItems: "center", minHeight: 34, paddingHorizontal: 2, marginBottom: 2, gap: 8 },
-  checkboxLabel: { fontFamily: "Inter_400Regular", fontSize: 12.5, lineHeight: 18, color: authTheme.colors.slate, flex: 1 },
+  requirementsCard: {
+    backgroundColor: "#F8FAFC",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginTop: -2,
+    marginBottom: 8,
+  },
+  requirementsTitle: {
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 11,
+    color: "#334155",
+    marginBottom: 6,
+  },
+  requirementsGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    rowGap: 5,
+    columnGap: 8,
+  },
+  requirementItem: {
+    width: "48%",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  requirementDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+  },
+  requirementText: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 11,
+    color: "#64748B",
+    flexShrink: 1,
+  },
+  requirementTextValid: {
+    color: "#10B981",
+    fontFamily: "Inter_500Medium",
+  },
+  termsText: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 11.5,
+    lineHeight: 16,
+    color: authTheme.colors.slate,
+    textAlign: "center",
+    marginTop: 8,
+  },
   linkText: { color: authTheme.colors.redDeep, fontFamily: "Inter_600SemiBold" },
-  checkboxError: { fontFamily: "Inter_500Medium", color: authTheme.colors.error, fontSize: 11.5, marginBottom: 12 },
-  loginRow: { flexDirection: "row", justifyContent: "center", alignItems: "center", flexWrap: "wrap", marginTop: 4, gap: 4 },
-  loginText: { fontFamily: "Inter_400Regular", color: authTheme.colors.slate, fontSize: 13 },
+  loginRow: {
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+    flexWrap: "wrap",
+    marginTop: 4,
+    gap: 4,
+  },
+  loginText: { fontFamily: "Inter_400Regular", color: authTheme.colors.slate, fontSize: 12.5 },
   loginAction: { minHeight: 32, justifyContent: "center", paddingHorizontal: 4 },
-  loginLink: { fontFamily: "Inter_600SemiBold", color: authTheme.colors.redDeep, fontSize: 13 },
+  loginLink: { fontFamily: "Inter_600SemiBold", color: authTheme.colors.redDeep, fontSize: 12.5 },
 });
